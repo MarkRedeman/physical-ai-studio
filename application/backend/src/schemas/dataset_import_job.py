@@ -1,4 +1,5 @@
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_serializer
@@ -50,6 +51,7 @@ class ImportStep(StrEnum):
 
 class DatasetImportSource(StrEnum):
     LEROBOT_V3 = "lerobot_v3"
+    ROS_BAG = "ros_bag"
     UNKNOWN = "unknown"
 
 
@@ -85,17 +87,57 @@ class DatasetManifestStatistics(BaseModel):
     frame_count: int = Field(default=0, ge=0)
 
 
+RosbagMappingRole = Literal["state", "action", "camera"]
+
+
+class RosbagTopic(BaseModel):
+    name: str
+    message_type: str
+    message_count: int = Field(default=0, ge=0)
+    mapping_role: RosbagMappingRole | None = None
+
+
+class RosbagBag(BaseModel):
+    path: str
+    storage_id: str | None = None
+    duration_ns: int | None = Field(default=None, ge=0)
+    topics: list[RosbagTopic] = Field(default_factory=list)
+
+
+class RosbagDiscovery(BaseModel):
+    bags: list[RosbagBag] = Field(default_factory=list)
+    mappable_topics: list[RosbagTopic] = Field(default_factory=list)
+
+
+class RosbagStreamMapping(BaseModel):
+    """A constrained mapping from one ROS stream to one LeRobot feature."""
+
+    id: str = Field(min_length=1)
+    key: str = Field(min_length=1)
+    topic: str = Field(min_length=1)
+    message_type: str = Field(min_length=1)
+    selectors: list[str] = Field(default_factory=list)
+
+
+class RosbagImportMapping(BaseModel):
+    robot_type: str = ""
+    fps: int = Field(ge=1, le=240)
+    streams: list[RosbagStreamMapping] = Field(min_length=1)
+
+
 class DatasetManifest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     source_type: DatasetImportSource = DatasetImportSource.UNKNOWN
     statistics: DatasetManifestStatistics = Field(default_factory=DatasetManifestStatistics)
     dataset_schema: DatasetManifestRecordingSchema = Field(default_factory=DatasetManifestRecordingSchema)
+    rosbag: RosbagDiscovery | None = None
 
 
 class DatasetImportFinalizeInput(BaseModel):
     environment_id: UUID
     default_task: str = ""
+    rosbag_mapping: RosbagImportMapping | None = None
 
     @field_serializer("environment_id")
     def serialize_environment_id(self, environment_id: UUID, _info: SerializationInfo) -> str:

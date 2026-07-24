@@ -15,6 +15,7 @@ import { isNumber } from 'lodash-es';
 
 import { $api } from '../../../api/client';
 import { SchemaDatasetImportJob, SchemaManifestCameraEntry, SchemaManifestRobotEntry } from '../../../api/openapi-spec';
+import { buildDefaultRosbagMapping, RosbagMapping } from '../../../features/datasets/rosbag/rosbag-mapping';
 import { formatDuration } from '../../../utils';
 import type { FinalizeFields } from './use-dataset-import-job-state';
 
@@ -59,6 +60,19 @@ const DatasetManifestSummary = ({ importJob }: { importJob: SchemaDatasetImportJ
 
     if (draft === undefined || draft === null) {
         return null;
+    }
+
+    if (draft.rosbag) {
+        return (
+            <Flex direction='column' gap='size-50'>
+                <Heading level={4}>ROS bags found</Heading>
+                {draft.rosbag.bags?.map((bag) => (
+                    <Text key={bag.path}>
+                        {bag.path} ({bag.storage_id ?? 'unknown storage'})
+                    </Text>
+                ))}
+            </Flex>
+        );
     }
 
     const cameras = draft.dataset_schema?.cameras ?? [];
@@ -107,7 +121,8 @@ export const ImportStepUserReview = ({
     fields,
     onFieldsChange,
 }: ImportStepUserReviewProps) => {
-    const tasks = importJob.payload?.dataset_manifest_draft?.dataset_schema?.tasks ?? [];
+    const draft = importJob.payload.dataset_manifest_draft;
+    const tasks = draft?.dataset_schema?.tasks ?? [];
     const { data: environments } = $api.useSuspenseQuery('get', '/api/projects/{project_id}/environments', {
         params: { path: { project_id } },
     });
@@ -119,7 +134,19 @@ export const ImportStepUserReview = ({
             invalidates: [['get', '/api/jobs/{job_id}', { params: { path: { job_id: importJob.id! } } }]],
         },
     });
-    const canFinalize = environmentId !== undefined;
+    const isRosbag = draft?.source_type === 'ros_bag';
+    const topics = draft?.rosbag?.mappable_topics ?? [];
+    const mapping = isRosbag ? (fields.rosbagMapping ?? buildDefaultRosbagMapping(topics)) : undefined;
+    const validationMessages = importJob.payload.validation_report?.messages ?? [];
+    const canFinalize =
+        environmentId !== undefined &&
+        !validationMessages.some(({ severity }) => severity === 'error') &&
+        (!isRosbag ||
+            (mapping !== undefined &&
+                Number.isInteger(mapping.fps) &&
+                mapping.fps >= 1 &&
+                mapping.fps <= 240 &&
+                mapping.streams.some(({ key }) => key === 'action')));
 
     const onFinalize = () => {
         if (!canFinalize || environmentId === undefined) {
@@ -133,6 +160,7 @@ export const ImportStepUserReview = ({
             body: {
                 environment_id: environmentId,
                 default_task: defaultTask,
+                rosbag_mapping: mapping,
             },
         });
     };
@@ -161,6 +189,14 @@ export const ImportStepUserReview = ({
                             <Content>Failed to finalize import. Please check job state and try again.</Content>
                         </InlineAlert>
                     ) : null}
+                    {validationMessages.map(({ severity, message }, index) => (
+                        <InlineAlert
+                            key={`${severity}-${index}`}
+                            variant={severity === 'error' ? 'negative' : 'notice'}
+                        >
+                            <Content>{message}</Content>
+                        </InlineAlert>
+                    ))}
                 </View>
 
                 <Flex direction='column' gap='size-100'>
@@ -190,6 +226,13 @@ export const ImportStepUserReview = ({
                             <Item key={task}>{task}</Item>
                         ))}
                     </ComboBox>
+                    {isRosbag && (
+                        <RosbagMapping
+                            topics={topics}
+                            mapping={mapping}
+                            onChange={(rosbagMapping) => onFieldsChange({ ...fields, rosbagMapping })}
+                        />
+                    )}
                 </Flex>
             </Content>
 

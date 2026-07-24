@@ -66,6 +66,12 @@ def _empty_archive(tmp_path: Path) -> Path:
     return path
 
 
+def _rosbag_archive(tmp_path: Path) -> Path:
+    path = tmp_path / "bag.zip"
+    _write_zip(path, {"episode/metadata.yaml": b"rosbag2_bagfile_information: {}\n", "episode/data_0.mcap": b"mcap"})
+    return path
+
+
 # ---------------------------------------------------------------------------
 # Auto mode — successful matches
 # ---------------------------------------------------------------------------
@@ -79,6 +85,14 @@ def test_auto_selects_v3_adapter_for_v3_archive(tmp_path: Path) -> None:
     assert result.adapter is not None
     assert result.adapter.source.value == "lerobot_v3"
     assert result.report is None
+
+
+def test_auto_selects_rosbag_adapter_for_rosbag_archive(tmp_path: Path) -> None:
+    result = select_dataset_import_adapter(
+        get_registered_dataset_import_adapters(), "auto", _open(_rosbag_archive(tmp_path))
+    )
+    assert result.adapter is not None
+    assert result.adapter.source.value == "ros_bag"
 
 
 # ---------------------------------------------------------------------------
@@ -157,6 +171,14 @@ def test_explicit_hint_returns_v3_adapter_for_v3_archive(tmp_path: Path) -> None
     assert result.adapter is not None
     assert result.adapter.source.value == "lerobot_v3"
     assert result.report is None
+
+
+def test_explicit_hint_returns_rosbag_adapter_for_rosbag_archive(tmp_path: Path) -> None:
+    result = select_dataset_import_adapter(
+        get_registered_dataset_import_adapters(), "ros_bag", _open(_rosbag_archive(tmp_path))
+    )
+    assert result.adapter is not None
+    assert result.adapter.source.value == "ros_bag"
 
 
 # ---------------------------------------------------------------------------

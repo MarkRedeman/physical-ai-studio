@@ -113,6 +113,7 @@ const InternalImportDatasetDialog = ({
     const [finalizeFields, setFinalizeFields] = useState<FinalizeFields>({
         defaultTask: undefined,
         environmentId: undefined,
+        rosbagMapping: undefined,
     });
     const [importJobId, setImportJobId] = useState<string | undefined>(initialJobId);
 

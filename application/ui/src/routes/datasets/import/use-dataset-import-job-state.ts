@@ -1,8 +1,10 @@
 import { $api } from '../../../api/client';
+import type { SchemaRosbagImportMapping } from '../../../api/openapi-spec';
 
 export interface FinalizeFields {
     defaultTask: string | undefined;
     environmentId: string | undefined;
+    rosbagMapping: SchemaRosbagImportMapping | undefined;
 }
 
 export const useDatasetImportJobQuery = (importJobId: string | undefined) => {

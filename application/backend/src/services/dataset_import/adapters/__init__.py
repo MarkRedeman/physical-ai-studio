@@ -7,11 +7,12 @@ from schemas.dataset_import_job import ImportValidationReport
 
 from .base import DatasetImportAdapter
 from .lerobot_v3 import LeRobotV3Adapter
+from .rosbag import RosbagAdapter
 
 if TYPE_CHECKING:
     from physicalai.data.archive_safety import SafeZipArchive
 
-REGISTERED_DATASET_IMPORT_ADAPTERS: tuple[DatasetImportAdapter, ...] = (LeRobotV3Adapter(),)
+REGISTERED_DATASET_IMPORT_ADAPTERS: tuple[DatasetImportAdapter, ...] = (LeRobotV3Adapter(), RosbagAdapter())
 
 
 def get_registered_dataset_import_adapters() -> list[DatasetImportAdapter]:
@@ -61,9 +62,8 @@ def select_dataset_import_adapter(
     report = ImportValidationReport()
     report.add_error(
         "No supported dataset format was detected. "
-        "Supported formats are LeRobot v2 and LeRobot v3. "
-        "Ensure the archive contains the required metadata (meta/info.json) "
-        "and the expected data layout (data/ directory with Parquet episode files)."
+        "Supported formats are LeRobot v3 and ROS 2 rosbag archives. "
+        "Ensure the archive contains LeRobot v3 metadata or ROS bag metadata.yaml plus MCAP or sqlite3 data."
     )
     return DatasetAdapterSelectionResult(adapter=None, report=report)
 
@@ -72,6 +72,7 @@ __all__ = [
     "DatasetAdapterSelectionResult",
     "DatasetImportAdapter",
     "LeRobotV3Adapter",
+    "RosbagAdapter",
     "get_registered_dataset_import_adapters",
     "get_supported_dataset_import_formats",
     "select_dataset_import_adapter",

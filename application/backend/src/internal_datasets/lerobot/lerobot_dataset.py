@@ -350,7 +350,7 @@ class InternalLeRobotDataset(DatasetClient):
                 video_timestamps[video_key].start += offset
                 video_timestamps[video_key].end += offset
 
-        action_feature_names = self._dataset.features.get("action", {}).get("names", [])
+        action_feature_names = self._dataset.features.get("action", {}).get("names") or []
         return Episode(
             episode_index=episode_index,
             length=len(data["frame_index"]),
@@ -404,7 +404,9 @@ class InternalLeRobotDataset(DatasetClient):
         from_idx = episode["dataset_from_index"]
         to_idx = episode["dataset_to_index"]
         actions = self._dataset.hf_dataset["action"][from_idx:to_idx]
-        return torch.stack(actions)
+        stacked = torch.stack(actions)
+        # LeRobot stores one-element numeric features as scalars in Parquet.
+        return stacked.unsqueeze(-1) if stacked.ndim == 1 else stacked
 
     def _build_videos(self, episode: EpisodeMetadata) -> dict[str, EpisodeVideo]:
         """Build video info for episode."""
@@ -420,7 +422,7 @@ class InternalLeRobotDataset(DatasetClient):
 
     def _build_episode_from_metadata(self, episode: EpisodeMetadata) -> Episode:
         metadata = self._dataset.meta
-        action_feature_names = self._dataset.features.get("action", {}).get("names", [])
+        action_feature_names = self._dataset.features.get("action", {}).get("names") or []
         videos = self._build_videos(episode)
 
         return Episode(

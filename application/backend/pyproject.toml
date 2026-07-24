@@ -41,6 +41,7 @@ dependencies = [
   "sigstore>=4.0,<5",
   "boto3[crt]>=1.42",
   "modal[api-proxy-support]>=1.6.3,<2",
+  "rosbags>=0.11.3",
 ]
 
 [project.scripts]

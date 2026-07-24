@@ -159,8 +159,27 @@ Worker behavior:
 
 Currently enabled adapters in worker:
 
-- `LeRobotV2Adapter`
 - `LeRobotV3Adapter`
+- `RosbagAdapter`
+
+### ROS 2 bag imports
+
+Studio detects ROS 2 bags automatically in a ZIP containing one or more bag
+directories. Each bag directory must contain `metadata.yaml` and
+at least one `.mcap` or `.db3` storage file. The draft review reports the
+topics that have a supported type and are present in every bag. Finalization
+requires one state topic and at least one action topic, with optional cameras.
+
+Studio converts standard ROS 2 MCAP and sqlite3 bags in-process using
+pure-Python readers, so ROS 2 does not need to be installed. The initial
+supported message types are `JointState`, `JointTrajectory` (first point),
+`Twist`, `Float64MultiArray`, and `CompressedImage`. Studio samples on the bag's
+receive-time clock using the latest sample at or before each tick. It holds
+state and actions for at most 100 ms and camera frames for 200 ms, and starts
+a new episode after a gap rather than compressing time. Studio writes a LeRobot v3 dataset directly to
+the dataset storage path and verifies `meta/info.json`, `meta/tasks.parquet`,
+and `data/chunk-*/file-*.parquet` before registering it. Upload mappings cannot
+configure Python decoder paths.
 
 ---
 
