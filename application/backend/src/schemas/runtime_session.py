@@ -17,6 +17,14 @@ from pydantic import BaseModel, Field
 from schemas.base import UTCDatetime
 from schemas.environment import CameraEnvironmentConfiguration, RobotEnvironmentConfiguration
 from schemas.model_export import VariantId
+from schemas.home_position import (
+    CancelHomeReturnCommand,
+    CaptureHomePositionCommand,
+    HomeCapability,
+    HomeMotion,
+    RenewHomeReturnCommand,
+    ReturnHomeCommand,
+)
 
 
 class EnvironmentDraft(BaseModel):
@@ -237,7 +245,12 @@ RuntimeSessionCommand = Annotated[
     | SaveEpisodeCommand
     | DiscardEpisodeCommand
     | StartAutopilotRecordingCommand
-    | StopAutopilotRecordingCommand,
+    | StopAutopilotRecordingCommand
+    | CaptureHomePositionCommand
+    | ReturnHomeCommand
+    | RenewHomeReturnCommand
+    | CancelHomeReturnCommand,
+
     Field(discriminator="command"),
 ]
 
@@ -282,6 +295,7 @@ class SessionEnvironment(BaseModel):
     """Whether the simulation's autopilot leads the follower: it leads only while autopilot recording runs."""
     joint_names: list[str]
     cameras: list[SessionCamera]
+    home_capability: HomeCapability | None = None
 
 
 class SessionDataset(BaseModel):
@@ -360,6 +374,8 @@ class SessionState(BaseModel):
     model: SessionModel | None = None
     autopilot_recording: AutopilotRecordingState | None = None
     """The running or last autopilot recording of this session; ``None`` before the first."""
+    home_motion: HomeMotion | None = None
+
 
 
 class StateMessage(BaseModel):

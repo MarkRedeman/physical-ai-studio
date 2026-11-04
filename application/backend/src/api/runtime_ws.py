@@ -10,7 +10,6 @@ and the store is sampled at ``hz`` into one binary observation per tick. See
 """
 
 import asyncio
-from collections.abc import Callable
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -36,9 +35,11 @@ from api.dependencies import (
 from exceptions import RuntimeSessionCommandError
 from runtime_session import session as runtime_session
 from runtime_session.bus import STATUSES, Bus, BusRequestError, NoResponderError, Subscription, command_key
+from runtime_session.inference_metrics import METRICS
 from runtime_session.resolve import project_resolvers
 from runtime_session.session import RuntimeSession
 from runtime_session.store import ACTION, STATE, Sample
+from schemas.inference_metrics import InferenceMetricsMessage
 from schemas.runtime_session import (
     AckMessage,
     ObservationFrame,
@@ -55,6 +56,10 @@ from services.simulation_manager import SimulationManager
 from workers.rate import Rate
 
 router = APIRouter(prefix="/api/projects/{project_id}/runtime", tags=["Runtime Sessions"])
+
+RuntimeSessionStreamMessage = Annotated[
+    RuntimeSessionServerMessage | InferenceMetricsMessage, Field(discriminator="type")
+]
 
 _COMMAND_TIMEOUT_S = 600.0
 """A backstop only: every handler bounds its own work (a dataset copy, a video encode)."""
@@ -77,7 +82,7 @@ class _SessionEnded(Exception):
     summary="Runtime session (WebSocket)",
     status_code=426,
     responses={
-        200: {"model": RuntimeSessionServerMessage, "description": "JSON messages the server sends"},
+        200: {"model": RuntimeSessionStreamMessage, "description": "JSON messages the server sends"},
         299: {"model": RuntimeSessionCommand, "description": "JSON commands the client sends"},
     },
 )
@@ -122,6 +127,7 @@ async def runtime_session_websocket(  # noqa: PLR0913, D103 - FastAPI dependenci
             with (
                 session.bus.subscribe(runtime_session.EVENTS, SessionEvent) as events,
                 session.bus.subscribe(STATUSES, StatusMessage) as statuses,
+                session.bus.subscribe(METRICS, InferenceMetricsMessage) as metrics,
             ):
                 await websocket.send_json(StateMessage(data=session.state()).model_dump(mode="json"))
                 # anyio, not asyncio.TaskGroup: Starlette cancels through anyio scopes, which asyncio's group can leak.
@@ -129,6 +135,7 @@ async def runtime_session_websocket(  # noqa: PLR0913, D103 - FastAPI dependenci
                     tasks.start_soon(_forward_commands, websocket, session)
                     tasks.start_soon(_forward_events, websocket, events)
                     tasks.start_soon(_forward_events, websocket, statuses)
+                    tasks.start_soon(_forward_events, websocket, metrics)
                     tasks.start_soon(_sample_store, websocket, session, hz)
                     tasks.start_soon(_follow_simulations, session, simulations)
         except* (WebSocketDisconnect, _SessionEnded):
@@ -156,11 +163,11 @@ async def _forward_commands(websocket: WebSocket, session: RuntimeSession) -> No
     """Put each command onto the bus, one at a time and in order, and ack it with the reply."""
     while True:
         raw = await websocket.receive_text()
-        ack = await _request(session.bus, raw, session.check_command)
+        ack = await _request(session.bus, raw, session=session)
         await websocket.send_json(ack.model_dump(mode="json"))
 
 
-async def _request(bus: Bus, raw: str, check: Callable[[str], None]) -> AckMessage:
+async def _request(bus: Bus, raw: str, *, session: RuntimeSession | None = None) -> AckMessage:
     try:
         header = _CommandHeader.model_validate_json(raw)
     except ValidationError as error:
@@ -172,14 +179,17 @@ async def _request(bus: Bus, raw: str, check: Callable[[str], None]) -> AckMessa
         )
 
     try:
-        check(header.command)  # the session refuses manual episodes while autopilot recording runs
-    except RuntimeSessionCommandError as error:
-        return failed(error.message, error.error_code)
-
-    try:
+        if session is not None:
+            # The session refuses manual episodes while autopilot recording runs.
+            session.check_command(header.command)
+            # A supervised home return holds the session: only its own commands may run alongside it.
+            if header.command not in {"renew_home_return", "cancel_home_return"}:
+                session.require_home_idle()
         result: dict[str, Any] = await bus.request(
             command_key(header.command), raw, dict[str, Any], timeout=_COMMAND_TIMEOUT_S
         )
+    except RuntimeSessionCommandError as error:
+        return failed(error.message, error.error_code)
     except BusRequestError as error:
         # The handler's details (``parts`` for ``incompatible_parts``, say) go to the client as they are.
         return AckMessage(
