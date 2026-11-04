@@ -150,8 +150,9 @@ async def describe_environment(
         simulation_owner=_simulation_owner(definition, robot.payload),
         autopilot_spec=getattr(getattr(definition, "simulation", None), "autopilot", None),
         follower_payload=robot.payload,
-        home_capability=capability_for_so101(follower, getattr(robot.payload, "serial_number", "")),
-
+        home_capability=capability_for_so101(
+            follower, getattr(robot.payload, "serial_number", ""), environment_id=environment.id
+        ),
     )
 
 
