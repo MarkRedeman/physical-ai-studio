@@ -144,7 +144,7 @@ explicit = false
 [tool.uv.sources]
 # Temporary editable sources for debugging the unpublished camera integrations.
 physicalai = { path = "../../../physicalai", editable = true }
-physicalai-studio-plugin = { path = "../../../physicalai/packages/physicalai-studio-plugin", editable = true }
+physicalai-studio-plugin = { path = "../../../physicalai/plugins/physicalai-studio-plugin", editable = true }
 physicalai-uvc-plugin = { path = "../../../physicalai/plugins/cameras/physicalai-uvc-plugin", editable = true }
 physicalai-realsense-plugin = { path = "../../../physicalai/plugins/cameras/physicalai-realsense-plugin", editable = true }
 physicalai-basler-plugin = { path = "../../../physicalai/plugins/cameras/physicalai-basler-plugin", editable = true }
