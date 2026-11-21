@@ -145,10 +145,10 @@ explicit = false
 # Temporary editable sources for debugging the unpublished camera integrations.
 physicalai = { path = "../../../physicalai", editable = true }
 physicalai-studio-plugin = { path = "../../../physicalai/packages/physicalai-studio-plugin", editable = true }
-physicalai-uvc-plugin = { path = "../../../physicalai/packages/physicalai-uvc-plugin", editable = true }
-physicalai-realsense-plugin = { path = "../../../physicalai/packages/physicalai-realsense-plugin", editable = true }
-physicalai-basler-plugin = { path = "../../../physicalai/packages/physicalai-basler-plugin", editable = true }
-physicalai-ip-camera-plugin = { path = "../../../physicalai/packages/physicalai-ip-camera-plugin", editable = true }
+physicalai-uvc-plugin = { path = "../../../physicalai/plugins/cameras/physicalai-uvc-plugin", editable = true }
+physicalai-realsense-plugin = { path = "../../../physicalai/plugins/cameras/physicalai-realsense-plugin", editable = true }
+physicalai-basler-plugin = { path = "../../../physicalai/plugins/cameras/physicalai-basler-plugin", editable = true }
+physicalai-ip-camera-plugin = { path = "../../../physicalai/plugins/cameras/physicalai-ip-camera-plugin", editable = true }
 physicalai-mujoco-plugin = { path = "../../../physicalai/packages/physicalai-mujoco-plugin", editable = true }
 physicalai-train = { path = "../../library", editable = true }
 torchao = [

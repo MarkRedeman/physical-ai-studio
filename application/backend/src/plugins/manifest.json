@@ -4,7 +4,7 @@
     "name": "USB Camera Plugin",
     "description": "USB camera discovery and capture integration.",
     "repo_url": "https://github.com/openvinotoolkit/physicalai",
-    "install_source": "../../../physicalai/packages/physicalai-uvc-plugin",
+    "install_source": "../../../physicalai/plugins/cameras/physicalai-uvc-plugin",
     "editable": true,
     "cameras": [{"type": "usb_camera", "display_name": "USB Camera"}]
   },
@@ -13,7 +13,7 @@
     "name": "RealSense Camera Plugin",
     "description": "Intel RealSense camera integration.",
     "repo_url": "https://github.com/openvinotoolkit/physicalai",
-    "install_source": "../../../physicalai/packages/physicalai-realsense-plugin",
+    "install_source": "../../../physicalai/plugins/cameras/physicalai-realsense-plugin",
     "editable": true,
     "cameras": [{"type": "realsense", "display_name": "Intel RealSense Camera"}]
   },
@@ -22,7 +22,7 @@
     "name": "Basler Camera Plugin",
     "description": "Basler industrial camera integration.",
     "repo_url": "https://github.com/openvinotoolkit/physicalai",
-    "install_source": "../../../physicalai/packages/physicalai-basler-plugin",
+    "install_source": "../../../physicalai/plugins/cameras/physicalai-basler-plugin",
     "editable": true,
     "cameras": [{"type": "basler", "display_name": "Basler Camera"}]
   },
@@ -31,7 +31,7 @@
     "name": "IP Camera Plugin",
     "description": "Manual RTSP and HTTP streams, also used by simulation cameras.",
     "repo_url": "https://github.com/openvinotoolkit/physicalai",
-    "install_source": "../../../physicalai/packages/physicalai-ip-camera-plugin",
+    "install_source": "../../../physicalai/plugins/cameras/physicalai-ip-camera-plugin",
     "editable": true,
     "cameras": [{"type": "ipcam", "display_name": "IP Camera"}]
   },
@@ -40,7 +40,7 @@
     "name": "Orbbec Camera Plugin",
     "description": "Orbbec camera integration.",
     "repo_url": "https://github.com/openvinotoolkit/physicalai",
-    "install_source": "../../../physicalai/packages/physicalai-orbbec-plugin",
+    "install_source": "../../../physicalai/plugins/cameras/physicalai-orbbec-plugin",
     "editable": true,
     "cameras": [{"type": "orbbec", "display_name": "Orbbec Camera"}]
   },
@@ -49,7 +49,7 @@
     "name": "Stereolabs ZED Camera Plugin",
     "description": "Stereolabs ZED SDK camera integration.",
     "repo_url": "https://github.com/openvinotoolkit/physicalai",
-    "install_source": "../../../physicalai/packages/physicalai-zed-plugin",
+    "install_source": "../../../physicalai/plugins/cameras/physicalai-zed-plugin",
     "editable": true,
     "cameras": [{"type": "zed", "display_name": "Stereolabs ZED"}]
   },
@@ -58,7 +58,7 @@
     "name": "Stereolabs ZED UVC Camera Plugin",
     "description": "SDK-free ZED UVC camera integration.",
     "repo_url": "https://github.com/openvinotoolkit/physicalai",
-    "install_source": "../../../physicalai/packages/physicalai-zed-uvc-plugin",
+    "install_source": "../../../physicalai/plugins/cameras/physicalai-zed-uvc-plugin",
     "editable": true,
     "cameras": [{"type": "zed_uvc", "display_name": "Stereolabs ZED UVC"}]
   },
