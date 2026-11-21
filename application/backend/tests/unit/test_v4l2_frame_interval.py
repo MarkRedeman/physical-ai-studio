@@ -5,9 +5,8 @@ import sys
 from unittest.mock import patch
 
 import pytest
-
-from utils import v4l2_frame_interval as v4l2
-from utils.v4l2_frame_interval import (
+from physicalai_uvc_plugin import frame_interval as v4l2
+from physicalai_uvc_plugin.frame_interval import (
     VIDIOC_G_PARM,
     VIDIOC_S_PARM,
     _V4L2StreamParm,

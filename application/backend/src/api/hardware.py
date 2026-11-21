@@ -5,6 +5,8 @@ from fastapi import APIRouter, Query
 from loguru import logger
 from physicalai.capture import DeviceInfo, discover_all
 
+from api.camera_catalog import discover_catalog_devices
+from cameras.registry import get_camera_catalog_registry
 from schemas import Camera, CameraProfile
 from utils.camera_factory import DRIVER_KEY_MAP
 from utils.v4l2_frame_interval import fix_zero_frame_intervals
@@ -51,7 +53,23 @@ async def get_cameras(
     """
     discovered = await asyncio.to_thread(_discover_cameras, include_in_use=all)
     logger.debug("Discovered cameras: {}", discovered)
-    return _build_camera_list(discovered)
+    cameras = _build_camera_list(discovered)
+    registry = get_camera_catalog_registry()
+    external = [
+        definition
+        for definition in registry.list_definitions()
+        if definition.type not in DRIVER_KEY_MAP.values() and definition.probe is not None
+    ]
+    results = await asyncio.gather(
+        *(discover_catalog_devices(definition, only_usable=not all) for definition in external),
+        return_exceptions=True,
+    )
+    for definition, result in zip(external, results, strict=True):
+        if isinstance(result, BaseException):
+            logger.warning("Camera catalog discovery failed for '{}': {}", definition.type, result)
+        else:
+            cameras.extend(result)
+    return cameras
 
 
 def _discover_cameras(*, include_in_use: bool) -> dict[str, list[DeviceInfo]]:

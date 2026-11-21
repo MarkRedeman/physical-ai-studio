@@ -5,14 +5,15 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
+from physicalai_studio_plugin import CameraCatalogDefinition, CameraDeviceInfo, CameraFormat
+from physicalai_uvc_plugin.studio_catalog import USBCameraPayload
 from pydantic import ValidationError
 
 from api.project_camera import _validate_catalog_camera
-from cameras.catalog import CameraCatalogDefinition, CameraDeviceInfo, CameraFormat
 from cameras.registry import CameraCatalogRegistry, get_camera_catalog_registry
 from main import app
 from repositories.mappers.project_camera_mapper import ProjectCameraMapper
-from schemas.project_camera import CameraAdapter, USBCameraPayload
+from schemas.project_camera import CameraAdapter
 
 
 @pytest.fixture
@@ -49,6 +50,14 @@ def test_catalog_lists_types_and_schemas_without_constructing_cameras(catalog):
 
 def test_builtin_layouts_expose_only_the_previous_form_controls(catalog):
     client = TestClient(app)
+    builtins = {"usb_camera", "realsense", "basler", "ipcam"}
+    entries = client.get("/api/cameras/catalog").json()
+    assert [entry["type"] for entry in entries if entry["type"] in builtins] == [
+        "usb_camera",
+        "realsense",
+        "basler",
+        "ipcam",
+    ]
     for driver in ("usb_camera", "realsense", "basler"):
         schema = client.get(f"/api/cameras/catalog/{driver}/schema").json()
         assert [control["kind"] for control in schema["x-physicalai-ui"]] == ["camera_device", "stream_profile"]
@@ -70,6 +79,18 @@ def test_discovery_only_calls_the_selected_probe_and_groups_profiles(catalog):
     assert response.json() == [{"width": 640, "height": 480, "fps": [15, 30]}]
 
 
+def test_hardware_picker_includes_external_camera_probes(catalog, monkeypatch):
+    monkeypatch.setattr("api.hardware._discover_cameras", lambda **_kwargs: {})
+    monkeypatch.setattr("api.hardware.get_camera_catalog_registry", lambda: catalog)
+    monkeypatch.setattr("api.camera.get_camera_catalog_registry", lambda: catalog)
+    client = TestClient(app)
+
+    devices = client.get("/api/hardware/cameras").json()
+    assert [(device["driver"], device["fingerprint"]) for device in devices] == [("custom", {"id": "custom"})]
+    profiles = client.get("/api/cameras/supported_formats/custom", params={"fingerprint": '{"id":"custom"}'})
+    assert profiles.json() == [{"width": 640, "height": 480, "fps": [15, 30]}]
+
+
 def test_dynamic_camera_is_validated_and_round_trips_through_storage(catalog):
     camera = CameraAdapter.validate_python(
         {
@@ -88,14 +109,16 @@ def test_dynamic_camera_is_validated_and_round_trips_through_storage(catalog):
 
 def test_generic_fallback_does_not_bypass_known_driver_validation():
     with pytest.raises(ValidationError):
-        CameraAdapter.validate_python(
-            {
-                "driver": "usb_camera",
-                "name": "Invalid",
-                "hardware_name": "USB",
-                "fingerprint": {"id": "usb"},
-                "payload": {"width": 1, "height": 480, "fps": 30},
-            }
+        _validate_catalog_camera(
+            CameraAdapter.validate_python(
+                {
+                    "driver": "usb_camera",
+                    "name": "Invalid",
+                    "hardware_name": "USB",
+                    "fingerprint": {"id": "usb"},
+                    "payload": {"width": 1, "height": 480, "fps": 30},
+                }
+            )
         )
 
 

@@ -1,14 +1,16 @@
-"""Discovery, installation, and uninstallation of robot catalog plugins."""
+"""Discovery, installation, and uninstallation of catalog plugins."""
 
 from __future__ import annotations
 
 import asyncio
 import subprocess  # nosec B404 - only used below via list-form, shell=False, validated args
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import metadata
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from cameras.registry import CameraCatalogRegistry
 from exceptions import PluginOperationError, ResourceNotFoundError, ResourceType
 from robots.catalog.registry import RobotCatalogRegistry
 
@@ -29,6 +31,15 @@ class PluginRobot:
 
 
 @dataclass
+class PluginCamera:
+    """A camera contribution and whether its catalog registration is available."""
+
+    type: str
+    display_name: str
+    installed: bool
+
+
+@dataclass
 class PluginInfo:
     """Full plugin status combining the manifest with runtime discovery."""
 
@@ -39,18 +50,21 @@ class PluginInfo:
     installed: bool
     installed_version: str | None
     robots: list[PluginRobot]
+    cameras: list[PluginCamera] = field(default_factory=list)
 
 
 class PluginManager:
-    """Manage robot catalog plugins backed by the shipped manifest."""
+    """Manage robot and camera catalog plugins backed by the shipped manifest."""
 
     def __init__(
         self,
         manifest: list[PluginManifestEntry] | None = None,
         registry: RobotCatalogRegistry | None = None,
+        camera_registry: CameraCatalogRegistry | None = None,
     ) -> None:
         self._manifest = manifest if manifest is not None else load_plugin_manifest()
         self._registry = registry
+        self._camera_registry = camera_registry
         # Serializes install/uninstall so concurrent requests cannot race `uv pip`
         # against the same environment. Install/uninstall run in a worker thread
         # so a long download does not block the event loop; the lock is acquired
@@ -68,6 +82,13 @@ class PluginManager:
     def list_plugins(self) -> list[PluginInfo]:
         """Return manifest plugins merged with installed distribution state."""
         return [self._to_info(entry, self._installed_dist(entry.id)) for entry in self._manifest]
+
+    @property
+    def camera_registry(self) -> CameraCatalogRegistry:
+        """Return installed camera registrations, discovered once per manager."""
+        if self._camera_registry is None:
+            self._camera_registry = CameraCatalogRegistry()
+        return self._camera_registry
 
     def get(self, plugin_id: str) -> PluginInfo:
         """Return a single manifest plugin, raising if unknown."""
@@ -96,7 +117,15 @@ class PluginManager:
                 raise PluginOperationError(f"Plugin '{plugin_id}' is already installed.")
             await asyncio.to_thread(
                 self._run,
-                ["uv", "pip", "install", "--python", sys.executable, entry.install_source],
+                [
+                    "uv",
+                    "pip",
+                    "install",
+                    "--python",
+                    sys.executable,
+                    *(["--editable"] if entry.editable else []),
+                    entry.install_source,
+                ],
             )
 
     async def uninstall(self, plugin_id: str) -> None:
@@ -146,6 +175,16 @@ class PluginManager:
             for robot in entry.robots
         ]
         known_robot_types = {robot.type for robot in robots}
+        camera_types = self.camera_registry.camera_types_for_distribution(entry.id) if installed else []
+        cameras = [
+            PluginCamera(type=camera.type, display_name=camera.display_name, installed=camera.type in camera_types)
+            for camera in entry.cameras
+        ]
+        known_camera_types = {camera.type for camera in cameras}
+        for camera_type in camera_types:
+            definition = self.camera_registry.get_definition(camera_type)
+            if definition is not None and camera_type not in known_camera_types:
+                cameras.append(PluginCamera(definition.type, definition.display_name, True))
 
         if installed:
             for robot_type in self.registry.robot_types_for_distribution(entry.id):
@@ -170,6 +209,7 @@ class PluginManager:
             installed=installed,
             installed_version=dist.version if dist is not None else None,
             robots=robots,
+            cameras=cameras,
         )
 
     @staticmethod
@@ -184,6 +224,7 @@ class PluginManager:
                 text=True,
                 timeout=600,
                 check=False,
+                cwd=Path(__file__).resolve().parents[2],
             )
         except (subprocess.SubprocessError, OSError) as error:
             raise PluginOperationError(f"Failed to run `{command_preview}`: {error}") from error

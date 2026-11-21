@@ -9,8 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, status
 from fastapi.responses import Response
 from fastapi.websockets import WebSocketDisconnect
 
+from api.camera_catalog import catalog_formats
 from api.dependencies import CameraClaimRegistryDep
-from cameras.registry import camera_payload
+from cameras.registry import camera_payload, get_camera_catalog_registry
 from exceptions import DeviceInUseError
 from schemas.camera import SupportedCameraFormat
 from schemas.project_camera import Camera as ProjectCamera
@@ -81,6 +82,10 @@ async def get_supported_formats(
             detail="Camera fingerprint must be a non-empty JSON object",
         )
     fingerprint_key = json.dumps(parsed, sort_keys=True, separators=(",", ":"))
+    if driver not in {"usb_camera", "realsense", "basler"}:
+        definition = get_camera_catalog_registry().get_definition(driver)
+        if definition is not None and definition.probe is not None:
+            return await catalog_formats(definition, parsed)
     return _query_formats(driver, fingerprint_key)
 
 

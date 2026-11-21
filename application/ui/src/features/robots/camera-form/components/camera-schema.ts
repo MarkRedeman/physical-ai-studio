@@ -8,10 +8,18 @@ export type CameraField = FieldSchema & {
     maximum?: number;
     minLength?: number;
 };
+const defaultStreamBinding = { width: 'width', height: 'height', fps: 'fps' };
 type CameraControl =
     | { kind: 'camera_device' }
-    | { kind: 'stream_profile'; fps_fallback?: 'first'; resolution_optional?: boolean }
-    | { kind: 'field'; name: string; fingerprint_key?: string };
+    | {
+          kind: 'stream_profile';
+          bind?: typeof defaultStreamBinding;
+          fps_fallback?: 'first' | 'last';
+          resolution_optional?: boolean;
+      }
+    | { kind: 'field'; name: string; fingerprint_key?: string }
+    | { kind: 'info'; title?: string; text: string }
+    | { kind: 'section'; items: CameraControl[] };
 
 export type CameraSchema = Omit<JsonSchema, 'x-physicalai-ui'> & {
     properties?: Record<string, CameraField>;
@@ -19,7 +27,13 @@ export type CameraSchema = Omit<JsonSchema, 'x-physicalai-ui'> & {
     'x-physicalai-form-defaults'?: Record<string, unknown>;
 };
 
-export const streamProfileFields = ['width', 'height', 'fps'] as const;
+export const streamProfileBinding = (control: { bind?: typeof defaultStreamBinding }) =>
+    control.bind ?? defaultStreamBinding;
+
+const flattenCameraControls = (controls: CameraControl[]): Exclude<CameraControl, { kind: 'section' }>[] =>
+    controls.flatMap((control) => (control.kind === 'section' ? flattenCameraControls(control.items) : [control]));
+
+export const cameraControls = (schema: CameraSchema) => flattenCameraControls(schema['x-physicalai-ui'] ?? []);
 
 /** Reuse the robot form's references and defaults without its robot-specific controls. */
 export const resolveCameraField = (field: CameraField, schema: CameraSchema): CameraField => {
@@ -32,9 +46,11 @@ export const resolveCameraField = (field: CameraField, schema: CameraSchema): Ca
 
 export const payloadDefaults = (schema: CameraSchema): Record<string, unknown> => {
     const defaults = schemaDefaults(schema.properties ?? {}, schema.$defs ?? {});
-    if (schema['x-physicalai-ui']?.some(({ kind }) => kind === 'stream_profile')) {
+    for (const control of cameraControls(schema)) {
         // The user chooses a hardware profile; backend defaults alone aren't a selection.
-        for (const field of streamProfileFields) delete defaults[field];
+        if (control.kind === 'stream_profile') {
+            for (const field of Object.values(streamProfileBinding(control))) delete defaults[field];
+        }
     }
     return { ...defaults, ...schema['x-physicalai-form-defaults'] };
 };
@@ -77,9 +93,9 @@ export const payloadErrors = (schema: CameraSchema, payload: Record<string, unkn
 
 export const isCameraPayloadReady = (schema: CameraSchema | undefined, payload: Record<string, unknown>) => {
     if (!schema || payloadErrors(schema, payload).length) return false;
-    const streamPicker = schema['x-physicalai-ui']?.find(({ kind }) => kind === 'stream_profile');
-    return (
-        streamPicker?.kind !== 'stream_profile' ||
-        (!!payload.fps && (streamPicker.resolution_optional === true || (!!payload.width && !!payload.height)))
-    );
+    return cameraControls(schema).every((control) => {
+        if (control.kind !== 'stream_profile') return true;
+        const { width, height, fps } = streamProfileBinding(control);
+        return !!payload[fps] && (control.resolution_optional === true || (!!payload[width] && !!payload[height]));
+    });
 };

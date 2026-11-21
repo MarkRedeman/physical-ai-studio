@@ -16,8 +16,6 @@ dependencies = [
   "lerobot[dataset,feetech]==0.7",
   "numpy",
   "websockets",
-  'pyrealsense2-macosx; sys_platform == "darwin"',
-  'pyrealsense2; sys_platform != "darwin"',
   "aiortc>=1.13.0",
   "pydantic>=2.12,<2.13",
   "pydantic-settings>=2.10.1",
@@ -34,7 +32,10 @@ dependencies = [
   "sse-starlette>=2.0.0",
   "huggingface-hub>=0.27",
   "psutil~=7.2",
-  "physicalai-studio-plugin~=0.6.0",
+  "physicalai-studio-plugin>=0.6.1.dev0,<1.0",
+  "physicalai-uvc-plugin>=0.1.0,<1.0",
+  "physicalai-realsense-plugin>=0.1.0,<1.0",
+  "physicalai-basler-plugin>=0.1.0,<1.0",
   "physicalai-so101-plugin~=0.3.0",
   'physicalai-trossen-plugin~=0.3.0; sys_platform == "darwin" or sys_platform == "linux"',
   "asyncssh~=2.24",
@@ -93,6 +94,7 @@ xpu = [
 # Simulation is off unless a simulation plugin is installed: without one Studio offers no
 # simulated robot types, so nothing about simulation shows.
 mujoco = ["physicalai-mujoco-plugin~=0.6.1"]
+ipcam = ["physicalai-ip-camera-plugin>=0.1.0,<1.0"]
 
 sim-e2e = ["physicalai-mujoco-plugin~=0.6.1", "defusedxml>=0.7.1"]
 
@@ -140,9 +142,14 @@ url = "https://download.pytorch.org/whl/xpu"
 explicit = false
 
 [tool.uv.sources]
-# Same Runtime as the library: main, for `physicalai.isolate` with its cache API (openvinotoolkit/physicalai#490);
-# move to the PyPI release once one includes it.
-physicalai = { git = "https://github.com/openvinotoolkit/physicalai.git", rev = "9a1420d7e36d55ee5262c542860fd617e558e8b1" }
+# Temporary editable sources for debugging the unpublished camera integrations.
+physicalai = { path = "../../../physicalai", editable = true }
+physicalai-studio-plugin = { path = "../../../physicalai/packages/physicalai-studio-plugin", editable = true }
+physicalai-uvc-plugin = { path = "../../../physicalai/packages/physicalai-uvc-plugin", editable = true }
+physicalai-realsense-plugin = { path = "../../../physicalai/packages/physicalai-realsense-plugin", editable = true }
+physicalai-basler-plugin = { path = "../../../physicalai/packages/physicalai-basler-plugin", editable = true }
+physicalai-ip-camera-plugin = { path = "../../../physicalai/packages/physicalai-ip-camera-plugin", editable = true }
+physicalai-mujoco-plugin = { path = "../../../physicalai/packages/physicalai-mujoco-plugin", editable = true }
 physicalai-train = { path = "../../library", editable = true }
 torchao = [
     { index = "pytorch-cpu", extra = "cpu" },

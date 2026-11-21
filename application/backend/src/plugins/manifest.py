@@ -26,6 +26,13 @@ class ManifestRobot(BaseModel):
     role: Literal["follower", "leader"] = Field(..., description="Default robot role")
 
 
+class ManifestCamera(BaseModel):
+    """A camera type contributed by a curated plugin."""
+
+    type: str
+    display_name: str
+
+
 class PluginManifestEntry(BaseModel):
     """A known plugin distribution and the robots it contributes."""
 
@@ -34,7 +41,9 @@ class PluginManifestEntry(BaseModel):
     description: str = Field(..., description="Short plugin description")
     repo_url: str | None = Field(default=None, description="Project repository URL")
     install_source: str = Field(..., description="Install spec passed to `uv pip install`")
+    editable: bool = Field(default=False, description="Install a local development source editably")
     robots: list[ManifestRobot] = Field(default_factory=list, description="Robot types contributed by the plugin")
+    cameras: list[ManifestCamera] = Field(default_factory=list, description="Camera types contributed by the plugin")
 
 
 def load_plugin_manifest(path: Path = MANIFEST_PATH) -> list[PluginManifestEntry]:

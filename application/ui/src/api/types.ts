@@ -1,20 +1,8 @@
-import {
-    SchemaBaslerCameraInput,
-    SchemaDynamicCameraInput,
-    SchemaGenicamCameraInput,
-    SchemaIpCameraInput,
-    SchemaRealsenseCameraInput,
-    SchemaSimulationCameraInput,
-    SchemaUsbCameraInput,
-} from './openapi-spec';
+import { SchemaDynamicCameraInput, SchemaIpCameraInput, SchemaSimulationCameraInput } from './openapi-spec';
 
-//
+/** Payloads are supplied by installed camera catalogs rather than a fixed driver union. */
 export type SchemaProjectCamera =
-    | SchemaUsbCameraInput
-    | SchemaBaslerCameraInput
-    | SchemaGenicamCameraInput
     | SchemaIpCameraInput
-    | SchemaRealsenseCameraInput
     | SchemaSimulationCameraInput
     | (Omit<SchemaDynamicCameraInput, 'payload'> & {
           payload: {

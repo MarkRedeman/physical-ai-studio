@@ -2,22 +2,26 @@
 
 from __future__ import annotations
 
+from physicalai_studio_plugin import CameraCatalogDefinition, CatalogRegistry, camera_payload_ui
 from pydantic import BaseModel, ConfigDict, Field
-
-from cameras.catalog import HARDWARE_CAMERA_UI, CameraCatalogDefinition, CatalogRegistry
 
 
 class GenicamCameraPayload(BaseModel):
     """Configuration for GenicamCapture."""
 
     model_config = ConfigDict(
-        json_schema_extra={
-            "x-physicalai-ui": [
-                HARDWARE_CAMERA_UI[0],
-                {"kind": "stream_profile", "fps_fallback": "first", "resolution_optional": True},
+        json_schema_extra=camera_payload_ui(
+            [
+                {"kind": "camera_device"},
+                {
+                    "kind": "stream_profile",
+                    "bind": {"width": "width", "height": "height", "fps": "fps"},
+                    "fps_fallback": "first",
+                    "resolution_optional": True,
+                },
             ],
-            "x-physicalai-form-defaults": {"fps": 30},
-        }
+            form_defaults={"fps": 30},
+        )
     )
 
     serial_number: str | None = Field(None, description="Camera serial number")

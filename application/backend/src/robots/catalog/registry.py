@@ -62,6 +62,9 @@ class RobotCatalogRegistry(RobotCatalogRegistryProtocol):
         self._robot_models.pop(definition.type, None)
         self._robot_adapter = None
 
+    def register_camera(self, definition: Any) -> None:
+        """Accept mixed catalog entry points; camera registration belongs to the camera registry."""
+
     @staticmethod
     def _coerce_definition(definition: RobotCatalogDefinition | Any) -> RobotCatalogDefinition:
         """Adapt legacy plugin definitions until plugins adopt ``RobotAsset``."""

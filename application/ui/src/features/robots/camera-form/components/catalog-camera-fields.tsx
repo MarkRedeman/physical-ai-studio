@@ -6,7 +6,7 @@ import { fingerprintKey } from '../../../cameras/fingerprint';
 import { SchemaField } from '../../robot-form/robot-schema/schema-field';
 import { useCameraForm, useCameraPayloadSchema, useSetCameraForm } from '../provider';
 import { CameraPicker } from './camera-picker';
-import { CameraSchema, resolveCameraField } from './camera-schema';
+import { cameraControls, CameraSchema, resolveCameraField, streamProfileBinding } from './camera-schema';
 import { FpsPicker } from './fps-picker';
 import { NameField } from './name-field';
 import { ResolutionPicker } from './resolution-picker';
@@ -22,12 +22,17 @@ const useCameraFields = (driver: string) => {
 
 const SchemaLayout = ({ driver, schema }: { driver: string; schema: CameraSchema }) => {
     const { camera, updateCamera } = useCameraFields(driver);
-    const { width, height, fps } = camera.payload ?? {};
+    const getNumber = (name: string) => {
+        const value = camera.payload?.[name];
+        return typeof value === 'number' ? value : undefined;
+    };
     const updatePayload = (patch: Record<string, unknown>) =>
         updateCamera({ payload: { ...camera.payload, ...patch } });
 
-    return schema['x-physicalai-ui']?.map((control) => {
+    return cameraControls(schema).map((control) => {
         switch (control.kind) {
+            case 'info':
+                return <Text key={control.title ?? control.text}>{control.text}</Text>;
             case 'camera_device':
                 return (
                     <CameraPicker
@@ -37,19 +42,27 @@ const SchemaLayout = ({ driver, schema }: { driver: string; schema: CameraSchema
                         onSelect={({ fingerprint, name }) => updateCamera({ fingerprint, hardware_name: name })}
                     />
                 );
-            case 'stream_profile':
+            case 'stream_profile': {
+                const { width, height, fps } = streamProfileBinding(control);
                 return (
                     <StreamProfileFields
-                        key={control.kind}
+                        key={width}
                         driver={driver}
                         fingerprint={camera.fingerprint}
-                        width={width ?? undefined}
-                        height={height ?? undefined}
-                        fps={fps ?? undefined}
+                        width={getNumber(width)}
+                        height={getNumber(height)}
+                        fps={getNumber(fps)}
                         fpsFallback={control.fps_fallback}
-                        onChange={updatePayload}
+                        onChange={(profile) =>
+                            updatePayload({
+                                [width]: profile.width ?? camera.payload?.[width],
+                                [height]: profile.height ?? camera.payload?.[height],
+                                [fps]: profile.fps,
+                            })
+                        }
                     />
                 );
+            }
             case 'field': {
                 const raw = schema.properties?.[control.name];
                 if (!raw) return null;
@@ -106,8 +119,8 @@ const StreamProfileFields = ({
     width?: number;
     height?: number;
     fps?: number;
-    fpsFallback?: 'first';
-    onChange: (patch: Record<string, unknown>) => void;
+    fpsFallback?: 'first' | 'last';
+    onChange: (patch: { width?: number; height?: number; fps: number }) => void;
 }) => (
     <>
         <ResolutionPicker

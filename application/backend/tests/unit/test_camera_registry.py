@@ -5,10 +5,11 @@ from unittest.mock import Mock
 
 import pytest
 from physicalai.config import Config, export_config, instantiate
+from physicalai_studio_plugin import CameraCatalogDefinition, CameraFormat
+from physicalai_uvc_plugin.studio_catalog import USBCameraPayload
 
-from cameras.catalog import CameraCatalogDefinition, CatalogCamera
 from cameras.registry import CameraCatalogRegistry
-from schemas.project_camera import CameraAdapter, USBCameraPayload
+from schemas.project_camera import CameraAdapter
 
 
 def camera(driver="usb_camera", fingerprint=None, payload=None):
@@ -45,17 +46,57 @@ def test_config_matches_existing_constructor_recipe(driver, class_path, identity
 
 def test_registration_rejects_duplicates_and_does_not_open_hardware():
     registry = CameraCatalogRegistry()
-    assert [definition.type for definition in registry.list_definitions()] == [
+    assert {definition.type for definition in registry.list_definitions()} >= {
         "usb_camera",
         "realsense",
         "basler",
-        "ipcam",
         "genicam",
-    ]
+    }
     with pytest.raises(ValueError, match="Duplicate"):
         registry.register_camera(registry.get_definition("usb_camera"))
     assert not registry.supports("genicam")
     assert not registry.supports("simulation")
+
+
+def test_external_registration_is_attributed_and_accepts_mixed_plugins(monkeypatch):
+    def register(registry):
+        registry.register_robot(object())
+        registry.register_camera(
+            CameraCatalogDefinition(
+                type="external", display_name="External", camera_payload=USBCameraPayload, camera_builder=Mock()
+            )
+        )
+
+    point = SimpleNamespace(name="mixed", load=lambda: register, dist=SimpleNamespace(metadata={"Name": "demo-plugin"}))
+    monkeypatch.setattr("cameras.registry.entry_points", lambda **_kwargs: [point])
+    registry = CameraCatalogRegistry()
+    assert registry.camera_types_for_distribution("demo-plugin") == ["external"]
+    assert registry.supports("external")
+
+
+def test_failed_external_registration_does_not_leave_partial_definitions(monkeypatch):
+    def register(registry):
+        registry.register_camera(
+            CameraCatalogDefinition(type="partial", display_name="Partial", camera_payload=USBCameraPayload)
+        )
+        raise ValueError("Broken plugin")
+
+    point = SimpleNamespace(name="broken", load=lambda: register, dist=None)
+    monkeypatch.setattr("cameras.registry.entry_points", lambda **_kwargs: [point])
+    registry = CameraCatalogRegistry()
+    assert registry.get_definition("partial") is None
+    assert registry.get_definition("genicam") is not None
+
+
+def test_missing_plugins_do_not_make_saved_rows_unreadable(monkeypatch):
+    from repositories.mappers.project_camera_mapper import ProjectCameraMapper
+
+    monkeypatch.setattr("cameras.registry.entry_points", lambda **_kwargs: [])
+    registry = CameraCatalogRegistry()
+    saved = camera()
+    restored = ProjectCameraMapper.from_schema(ProjectCameraMapper.to_schema(saved))
+    assert restored.payload == saved.payload
+    assert not registry.supports(restored.driver)
 
 
 @export_config
@@ -85,7 +126,10 @@ def test_builder_receives_typed_payload():
     )
     result = registry.build_camera_config(row)
     assert instantiate(result).width == 640
-    assert received == [CatalogCamera(type="custom", fingerprint=row.fingerprint, payload=row.payload)]
+    assert len(received) == 1
+    assert received[0].type == "custom"
+    assert received[0].fingerprint == row.fingerprint
+    assert received[0].payload == row.payload
 
 
 def test_builder_errors_propagate():
@@ -110,18 +154,16 @@ async def test_catalog_probe_keeps_usb_discovery_off_loop(monkeypatch):
         threads.append(threading.get_ident())
         or [DeviceInfo(device_id="0", index=0, name="USB", driver="uvc", hardware_payload={"id": "usb"})]
     )
-    monkeypatch.setattr("cameras._capture_probe.import_module", lambda _module: SimpleNamespace(UVCCamera=runtime))
+    monkeypatch.setattr("physicalai.capture.UVCCamera.discover", runtime.discover)
     repair = Mock(side_effect=lambda: threads.append(threading.get_ident()))
-    monkeypatch.setattr("utils.v4l2_frame_interval.fix_zero_frame_intervals", repair)
+    monkeypatch.setattr("physicalai_uvc_plugin.studio_catalog.fix_zero_frame_intervals", repair)
     devices = await CameraCatalogRegistry().get_definition("usb_camera").probe.discover(only_usable=False)
     assert devices[0].fingerprint == {"id": "usb"}
     runtime.discover.assert_called_once_with(only_usable=False)
     assert len(threads) == 2 and loop_thread not in threads
 
 
-async def test_basler_probe_preserves_existing_profile_choices():
-    from cameras.catalog import CameraFormat
-
+async def test_basler_probe_preserves_legacy_profile_choices():
     probe = CameraCatalogRegistry().get_definition("basler").probe
     assert await probe.query_formats({"serial": "test"}) == [
         CameraFormat(640, 480, 30),
@@ -130,19 +172,20 @@ async def test_basler_probe_preserves_existing_profile_choices():
     ]
 
 
-def test_unsupported_driver_lists_only_registered_builders():
-    registry = CameraCatalogRegistry()
-    registry.register_camera(
-        CameraCatalogDefinition(
-            type="custom",
-            display_name="Custom",
-            camera_payload=USBCameraPayload,
-            camera_builder=lambda descriptor: FakeCamera(descriptor.payload.width),
+def test_unsupported_driver_lists_only_installed_builders(monkeypatch):
+    def register(registry):
+        registry.register_camera(
+            CameraCatalogDefinition(
+                type="external", display_name="External", camera_payload=USBCameraPayload, camera_builder=Mock()
+            )
         )
-    )
-    registry.register_camera(
-        CameraCatalogDefinition(type="schema_only", display_name="Schema only", camera_payload=USBCameraPayload)
-    )
+        registry.register_camera(
+            CameraCatalogDefinition(type="no_payload", display_name="No payload", camera_builder=Mock())
+        )
 
-    with pytest.raises(ValueError, match=r"expected one of \['basler', 'custom', 'ipcam', 'realsense', 'usb_camera'\]"):
-        registry.build_camera_config(camera().model_copy(update={"driver": "unknown"}))
+    point = SimpleNamespace(name="external", load=lambda: register, dist=None)
+    monkeypatch.setattr("cameras.registry.entry_points", lambda **_kwargs: [point])
+    registry = CameraCatalogRegistry()
+
+    with pytest.raises(ValueError, match=r"expected one of \['external'\]"):
+        registry.build_camera_config(SimpleNamespace(driver="genicam"))

@@ -222,3 +222,21 @@ uv run pyrefly check -c pyproject.toml
 - **[Application Overview](../README.md)** - Full application architecture
 - **[UI](../ui/README.md)** - React frontend
 - **[Library](../../library/README.md)** - Python SDK for training
+## Camera catalog source development
+
+The camera-plugin migration currently uses editable sources from the sibling
+`physicalai` checkout. It is not a standalone release configuration yet.
+
+```bash
+export UV_PROJECT_ENVIRONMENT=/tmp/opencode/camera-external-venv
+uv sync --extra xpu --extra tests --extra ipcam --extra mujoco
+uv run --no-sync physicalai-studio serve
+```
+
+Choose `cpu`, `cuda`, or `xpu` for the target machine. USB, RealSense, and Basler
+plugins are installed by default. `ipcam` enables manual streams; the MuJoCo plugin
+also depends on it for simulation camera resolution. GenICam remains schema-only.
+
+Before releasing this step, replace the editable sources and local manifest paths
+with published versions containing the updated camera contract. Earlier migration
+branches do not depend on the sibling checkout.

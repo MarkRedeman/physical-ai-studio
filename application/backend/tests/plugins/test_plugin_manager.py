@@ -141,6 +141,31 @@ def test_install_runs_uv_pip_install(monkeypatch: pytest.MonkeyPatch) -> None:
     assert command[-1] == "demo-plugin"
 
 
+def test_editable_install_uses_the_backend_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pathlib import Path
+
+    monkeypatch.setattr(metadata, "distribution", _fake_distribution(set()))
+    run = Mock(return_value=SimpleNamespace(returncode=0, stderr="", stdout=""))
+    monkeypatch.setattr("plugins.plugin_manager.subprocess.run", run)
+    entry = _manifest_entry().model_copy(
+        update={"editable": True, "install_source": "../../../physicalai/packages/demo-plugin"}
+    )
+    asyncio.run(_manager(manifest=[entry]).install("demo-plugin"))
+    assert "--editable" in run.call_args.args[0]
+    assert run.call_args.kwargs["cwd"] == Path(__file__).resolve().parents[2]
+
+
+def test_camera_availability_comes_from_successful_registration(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(metadata, "distribution", _fake_distribution({"demo-plugin"}))
+    registry = Mock()
+    registry.camera_types_for_distribution.return_value = []
+    entry = _manifest_entry().model_copy(update={"cameras": [SimpleNamespace(type="custom", display_name="Custom")]})
+    manager = PluginManager(manifest=[entry], registry=_FakeRegistry([], {}), camera_registry=registry)
+    assert manager.get("demo-plugin").cameras[0].installed is False
+    registry.camera_types_for_distribution.return_value = ["custom"]
+    assert manager.get("demo-plugin").cameras[0].installed is True
+
+
 def test_install_already_installed_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(metadata, "distribution", _fake_distribution({"demo-plugin"}))
     manager = _manager()
