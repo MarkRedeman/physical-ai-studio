@@ -149,7 +149,7 @@ physicalai-uvc-plugin = { path = "../../../physicalai/plugins/cameras/physicalai
 physicalai-realsense-plugin = { path = "../../../physicalai/plugins/cameras/physicalai-realsense-plugin", editable = true }
 physicalai-basler-plugin = { path = "../../../physicalai/plugins/cameras/physicalai-basler-plugin", editable = true }
 physicalai-ip-camera-plugin = { path = "../../../physicalai/plugins/cameras/physicalai-ip-camera-plugin", editable = true }
-physicalai-mujoco-plugin = { path = "../../../physicalai/packages/physicalai-mujoco-plugin", editable = true }
+physicalai-mujoco-plugin = { path = "../../../physicalai/plugins/robots/physicalai-mujoco-plugin", editable = true }
 physicalai-train = { path = "../../library", editable = true }
 torchao = [
     { index = "pytorch-cpu", extra = "cpu" },
