@@ -52,6 +52,7 @@ def test_stopped_controls_do_not_publish_a_late_action():
     model.source = Mock()
     model.source.update.return_value = np.array([99.0])
     model.step = 0
+    model._events = None
     model.should_stop = lambda: True
     model.on_tick()
     model.store.write.assert_not_called()

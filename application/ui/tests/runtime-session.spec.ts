@@ -59,6 +59,7 @@ test.beforeEach(async ({ network, page }) => {
                 name: 'Cube policy',
                 backend: new URL(page.url()).searchParams.get('backend') ?? 'onnx',
                 device: 'cpu',
+                tasks: [],
             };
         const publish = () => {
             socket.send(JSON.stringify({ type: 'state', data: state }));

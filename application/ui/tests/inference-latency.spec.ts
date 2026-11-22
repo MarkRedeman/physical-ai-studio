@@ -6,12 +6,12 @@ import { getMockedInferenceMetrics } from '../src/test-utils/mocks/mock-inferenc
 import { getMockedModel } from '../src/test-utils/mocks/mock-model';
 import { getMockedProject } from '../src/test-utils/mocks/mock-project';
 import { getMockedRuntimeSession } from '../src/test-utils/mocks/mock-runtime-session';
-import { getMockedSettings } from '../src/test-utils/mocks/mock-settings';
+import { getMockedUserSettings } from '../src/test-utils/mocks/mock-settings';
 import { expect, http, test } from './fixtures';
 
 test('shows live chunk latency and clears it when inference stops or restarts', async ({ page, network }, testInfo) => {
     network.use(
-        http.get('/api/settings', () => HttpResponse.json(getMockedSettings())),
+        http.get('/api/settings', () => HttpResponse.json(getMockedUserSettings())),
         http.get('/api/jobs', () => HttpResponse.json([])),
         http.get('/api/projects/{project_id}', () =>
             HttpResponse.json(getMockedProject({ datasets: [getMockedDataset()] }))
@@ -44,7 +44,7 @@ test('shows live chunk latency and clears it when inference stops or restarts', 
     await page.routeWebSocket('**/api/**', (socket) => {
         if (!socket.url().includes('/runtime/ws')) return;
         const state = getMockedRuntimeSession({
-            model: { model_id: 'model-1', name: 'Cube policy', backend: 'onnx', device: 'cpu' },
+            model: { model_id: 'model-1', name: 'Cube policy', backend: 'onnx', device: 'cpu', tasks: [] },
         });
         let run = 0;
         const publishState = () => socket.send(JSON.stringify({ type: 'state', data: state }));

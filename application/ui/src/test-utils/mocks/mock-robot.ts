@@ -6,7 +6,7 @@ export const getMockedFollowerRobot = (
     id: 'robot-1',
     name: 'Workbench follower',
     type: 'SO101_Follower',
-    payload: { connection_string: '/dev/ttyACM0', serial_number: '' },
+    payload: { connection_string: '/dev/ttyACM0', serial_number: '', unit: 'normalized' },
     ...overrides,
 });
 
@@ -16,6 +16,6 @@ export const getMockedLeaderRobot = (
     id: 'leader-1',
     name: 'Workbench leader',
     type: 'SO101_Leader',
-    payload: { connection_string: '/dev/ttyACM1', serial_number: '' },
+    payload: { connection_string: '/dev/ttyACM1', serial_number: '', unit: 'normalized' },
     ...overrides,
 });

@@ -350,12 +350,12 @@ const ProjectRuntimeSession = ({
                     }
                     break;
                 case 'inference_metrics': {
-                    const model = latestState.current?.model;
+                    const currentModel = latestState.current?.model;
                     if (
-                        model == null ||
-                        model.model_id !== message.model_id ||
-                        model.backend !== message.backend ||
-                        model.device !== message.device ||
+                        currentModel == null ||
+                        currentModel.model_id !== message.model_id ||
+                        currentModel.backend !== message.backend ||
+                        currentModel.device !== message.device ||
                         ignoredInferenceRuns.has(message.run_id) ||
                         (latestState.current?.control?.type !== 'model' && !controlStarting.current)
                     )

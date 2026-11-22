@@ -6,14 +6,14 @@ import { getMockedHomeCapability, getMockedHomePose } from '../src/test-utils/mo
 import { getMockedModel } from '../src/test-utils/mocks/mock-model';
 import { getMockedProject } from '../src/test-utils/mocks/mock-project';
 import { getMockedRuntimeSession, getMockedSessionEnvironment } from '../src/test-utils/mocks/mock-runtime-session';
-import { getMockedSettings } from '../src/test-utils/mocks/mock-settings';
+import { getMockedUserSettings } from '../src/test-utils/mocks/mock-settings';
 import { expect, http, test } from './fixtures';
 
 const URL = '/projects/project-1/datasets/dataset-1/record';
 
 test.beforeEach(async ({ network, page }) => {
     network.use(
-        http.get('/api/settings', () => HttpResponse.json(getMockedSettings())),
+        http.get('/api/settings', () => HttpResponse.json(getMockedUserSettings())),
         http.get('/api/jobs', () => HttpResponse.json([])),
         http.get('/api/projects/{project_id}', () =>
             HttpResponse.json(getMockedProject({ datasets: [getMockedDataset()] }))
@@ -48,7 +48,7 @@ test.beforeEach(async ({ network, page }) => {
                 leader_id: 'leader-1',
                 home_capability: getMockedHomeCapability(),
             }),
-            model: { model_id: 'model-1', name: 'Cube policy', backend: 'onnx', device: 'cpu' },
+            model: { model_id: 'model-1', name: 'Cube policy', backend: 'onnx', device: 'cpu', tasks: [] },
         });
         const publish = () => {
             socket.send(JSON.stringify({ type: 'state', data: state }));

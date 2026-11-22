@@ -231,7 +231,7 @@ describe('SessionWorkspace', () => {
     });
 
     it('shows loaded model controls even if the model list is empty', async () => {
-        state.model = { model_id: 'model-1', name: 'Cube policy', backend: 'onnx', device: 'cpu' };
+        state.model = { model_id: 'model-1', name: 'Cube policy', backend: 'onnx', device: 'cpu', tasks: [] };
         server.use(
             http.get('/api/models/{model_id}', () =>
                 HttpResponse.json({ model: getMockedModel({ dataset_id: null }), exports: [] })
@@ -252,7 +252,7 @@ describe('SessionWorkspace', () => {
     it('prevents starting model control during an episode', async () => {
         state = getMockedRuntimeSession({
             dataset: getMockedSessionDataset({ is_recording: true }),
-            model: { model_id: 'model-1', name: 'Cube policy', backend: 'onnx', device: 'cpu' },
+            model: { model_id: 'model-1', name: 'Cube policy', backend: 'onnx', device: 'cpu', tasks: [] },
         });
         renderWorkspace();
         expect(await screen.findByRole('radio', { name: 'Inference' })).toBeDisabled();
