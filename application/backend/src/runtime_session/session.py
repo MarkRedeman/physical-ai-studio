@@ -387,7 +387,6 @@ class RuntimeSession:
             model=model.state() if model else None,
             autopilot_recording=self._autopilot_shown.state if self._autopilot_shown is not None else None,
             home_motion=self._home_motion,
-
         )
 
     def info(self) -> RuntimeSessionInfo:

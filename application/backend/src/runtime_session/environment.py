@@ -77,7 +77,6 @@ class EnvironmentDescription:
     """The follower's payload, for ``autopilot_spec`` to build the leader from."""
     home_capability: HomeCapability | None = None
 
-
     def session_environment(self) -> SessionEnvironment:
         """What the session's ``state`` message says about this environment."""
         return SessionEnvironment(

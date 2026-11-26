@@ -260,7 +260,6 @@ RuntimeSessionCommand = Annotated[
     | ReturnHomeCommand
     | RenewHomeReturnCommand
     | CancelHomeReturnCommand,
-
     Field(discriminator="command"),
 ]
 
@@ -385,7 +384,6 @@ class SessionState(BaseModel):
     autopilot_recording: AutopilotRecordingState | None = None
     """The running or last autopilot recording of this session; ``None`` before the first."""
     home_motion: HomeMotion | None = None
-
 
 
 class StateMessage(BaseModel):
