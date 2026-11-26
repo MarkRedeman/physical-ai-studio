@@ -5,6 +5,7 @@ import { getMockedEnvironment } from '../src/test-utils/mocks/mock-environment';
 import { getMockedHomeCapability, getMockedHomePose } from '../src/test-utils/mocks/mock-home-position';
 import { getMockedModel } from '../src/test-utils/mocks/mock-model';
 import { getMockedProject } from '../src/test-utils/mocks/mock-project';
+import { robotJsonResponse } from '../src/test-utils/mocks/mock-robot';
 import { getMockedRuntimeSession, getMockedSessionEnvironment } from '../src/test-utils/mocks/mock-runtime-session';
 import { getMockedUserSettings } from '../src/test-utils/mocks/mock-settings';
 import { expect, http, test } from './fixtures';
@@ -31,7 +32,7 @@ test.beforeEach(async ({ network, page }) => {
         ),
         http.get('/api/models/{model_id}', () => HttpResponse.json({ model: getMockedModel(), exports: [] })),
         http.get('/api/projects/{project_id}/robots/{robot_id}', ({ params }) =>
-            HttpResponse.json({
+            robotJsonResponse({
                 id: String(params.robot_id),
                 name: params.robot_id === 'leader-1' ? 'Leader' : 'Follower',
                 type: 'demo-robot',

@@ -1,12 +1,18 @@
 import { createContext, ReactNode, useContext, useEffect, useState } from 'react';
 
-import { Button, Flex, Keyboard, Slider, Text } from '@geti-ui/ui';
+import { Button, Flex, Item, Keyboard, Picker, Slider, Text, toast } from '@geti-ui/ui';
 
 import { $api } from '../../../api/client';
-import { SchemaSessionDataset } from '../../../api/openapi-spec';
+import { SchemaRobotSimulation, SchemaSessionDataset, SchemaSessionEnvironment } from '../../../api/openapi-spec';
 import { formatKeyCombo, getEffectiveBindings } from '../../hotkeys/key-combo';
 import { useHotkey } from '../../hotkeys/use-hotkey';
-import { failureOf, useRuntimeSession } from '../runtime-session-provider';
+import { useProjectId } from '../../projects/use-project';
+import { AUTOPILOT_LABEL } from '../../robots/environment-form/robot-form';
+import { AutomaticRecording, isAutopilotRecording } from '../../simulation/automatic-recording';
+import { AutopilotStatus } from '../../simulation/autopilot-status';
+import { useRobotSimulationLaunch } from '../../simulation/robot-simulation';
+import { useRobotSimulation } from '../../simulation/use-robot-simulation';
+import { ERROR_TOAST, failureOf, savedEnvironmentDraft, useRuntimeSession } from '../runtime-session-provider';
 import { CurrentTaskPicker } from './current-task-picker';
 import { usePartControls } from './part-controls';
 import { useSessionMode } from './session-mode';
@@ -55,12 +61,15 @@ const useRecordingState = () => {
     const { data: settings } = $api.useSuspenseQuery('get', '/api/settings');
     const bindings = getEffectiveBindings(settings.hotkeys.bindings);
     const isRecording = dataset?.is_recording ?? false;
+    // With the autopilot leading, the simulation starts and ends the episodes: no manual ones.
+    const autopilot = state?.environment?.autopilot === true;
     const isReady =
         state?.environment != null &&
         failureOf(statuses, 'environment') === null &&
         dataset != null &&
         failureOf(statuses, 'dataset') === null;
-    const canRecord = mode === 'record' && isReady && !isPending && !isLoading && pendingPart === null;
+    const isPrepared = mode === 'record' && isReady && !isPending && !isLoading && pendingPart === null;
+    const canRecord = isPrepared && !autopilot;
     const canStart = canRecord && !isRecording && !isTaskLoading && task.trim() !== '';
 
     const start = () => {
@@ -88,15 +97,17 @@ const useRecordingState = () => {
     };
 
     useHotkey(bindings['recording.start_episode'], start, canStart);
-    useHotkey(bindings['recording.accept_episode'], save, isRecording && !isPending);
-    useHotkey(bindings['recording.discard_episode'], discard, isRecording && !isPending);
+    useHotkey(bindings['recording.accept_episode'], save, !autopilot && isRecording && !isPending);
+    useHotkey(bindings['recording.discard_episode'], discard, !autopilot && isRecording && !isPending);
 
     return {
         task,
         setTask,
         isRecording,
         isPending,
+        autopilot,
         canStart,
+        isPrepared,
         bindings,
         start,
         save,
@@ -119,8 +130,8 @@ const useRecording = () => {
     return recording;
 };
 
-/** The rate is editable only until the dataset has its first episode. */
-const RecordingRate = ({ dataset }: { dataset: SchemaSessionDataset }) => {
+/** The rate is editable only until the dataset has its first episode; ``isLocked`` while the autopilot records. */
+const RecordingRate = ({ dataset, isLocked = false }: { dataset: SchemaSessionDataset; isLocked?: boolean }) => {
     const { statuses, isLoading } = useRuntimeSession();
     const { run, isPending } = useRecording();
     const { pendingPart } = usePartControls();
@@ -147,6 +158,7 @@ const RecordingRate = ({ dataset }: { dataset: SchemaSessionDataset }) => {
                     getValueLabel={(value) => `${value} fps`}
                     width='100%'
                     isDisabled={
+                        isLocked ||
                         dataset.is_recording ||
                         isPending ||
                         isLoading ||
@@ -160,9 +172,115 @@ const RecordingRate = ({ dataset }: { dataset: SchemaSessionDataset }) => {
     );
 };
 
+/**
+ * Who leads a simulated follower in this session: the saved environment's teleoperator, or the
+ * simulation's autopilot, without editing the saved environment. Choosing loads the environment again.
+ */
+const TeleoperatorChoice = ({ environment }: { environment: SchemaSessionEnvironment }) => {
+    const { project_id } = useProjectId();
+    const { state, send } = useRuntimeSession();
+    const [isPending, setIsPending] = useState(false);
+    const { data: robots } = $api.useSuspenseQuery('get', '/api/projects/{project_id}/robots', {
+        params: { path: { project_id } },
+    });
+    const { data: environments = [] } = $api.useQuery('get', '/api/projects/{project_id}/environments', {
+        params: { path: { project_id } },
+    });
+    const follower = robots.find(({ id }) => id === environment.robot_id);
+    const isSimulated = useRobotSimulationLaunch(follower?.type ?? '') !== null;
+    const saved = environments.find(({ id }) => id === environment.environment_id);
+    const savedTeleoperator = saved?.robots?.find(({ robot_id }) => robot_id === environment.robot_id)?.tele_operator;
+
+    // An environment saved with the autopilot has nothing else to offer.
+    if (
+        !isSimulated ||
+        saved === undefined ||
+        savedTeleoperator === undefined ||
+        savedTeleoperator.type === 'autopilot'
+    ) {
+        return null;
+    }
+    const savedLabel =
+        savedTeleoperator.type === 'robot'
+            ? (robots.find(({ id }) => id === savedTeleoperator.robot_id)?.name ?? 'Leader arm')
+            : 'None';
+
+    const choose = async (autopilot: boolean) => {
+        setIsPending(true);
+        try {
+            const ack = await send({
+                command: 'load_environment',
+                environment: savedEnvironmentDraft(saved, autopilot),
+                unload_incompatible: false,
+            });
+            if (!ack.ok) {
+                toast.negative(ack.error?.message ?? 'Could not change the teleoperator.', ERROR_TOAST);
+            }
+        } finally {
+            setIsPending(false);
+        }
+    };
+
+    return (
+        <Picker
+            label='Teleoperator'
+            width='100%'
+            selectedKey={environment.autopilot ? 'autopilot' : 'saved'}
+            onSelectionChange={(key) => {
+                if (key !== null && (key === 'autopilot') !== environment.autopilot) {
+                    void choose(key === 'autopilot');
+                }
+            }}
+            // Loading the environment again stops teleop and automatic recording, and would discard the
+            // episode being recorded.
+            isDisabled={isPending || state?.dataset?.is_recording || isAutopilotRecording(state?.autopilot_recording)}
+        >
+            <Item key='saved'>{savedLabel}</Item>
+            <Item key='autopilot'>{AUTOPILOT_LABEL}</Item>
+        </Picker>
+    );
+};
+
+/** Why the follower's simulation cannot record automatically now, as it last reported; '' while unknown. */
+export const autopilotRecordingUnavailable = (simulation: SchemaRobotSimulation | undefined): string | null => {
+    if (simulation === undefined) {
+        return '';
+    }
+    if (!simulation.running) {
+        return 'Start the simulation from Studio to record automatically.';
+    }
+    if (simulation.started_by !== 'studio') {
+        return 'Automatic recording records only a simulation Studio started: start it from Studio.';
+    }
+    if (simulation.autopilot_support == null) {
+        return 'This simulation cannot record automatically: update its plugin.';
+    }
+    if (!simulation.autopilot_support.supported) {
+        return simulation.autopilot_support.reason ?? 'This scene cannot record automatically.';
+    }
+    return null;
+};
+
+/** With the autopilot leading, recording is automatic: the session asks the simulation for each episode. */
+const AutopilotRecording = ({ robot_id, canRecord }: { robot_id: string; canRecord: boolean }) => {
+    const { state, send } = useRuntimeSession();
+    const { project_id } = useProjectId();
+    const { data: simulation } = useRobotSimulation(project_id, robot_id);
+    return (
+        <AutomaticRecording
+            state={state}
+            send={send}
+            canRecord={canRecord}
+            options={simulation?.autopilot_support?.options ?? null}
+            unavailable={autopilotRecordingUnavailable(simulation)}
+        />
+    );
+};
+
 export const RecordingToolbar = ({ backButton }: { backButton: ReactNode }) => {
     const { state, statuses, isLoading } = useRuntimeSession();
-    const { task, isRecording, isPending, canStart, bindings, start, save, discard } = useRecording();
+    const { task, isRecording, isPending, autopilot, canStart, bindings, start, save, discard } = useRecording();
+    const recordingAutomatically = isAutopilotRecording(state?.autopilot_recording);
     const getHint = () => {
         if (isLoading) return 'Preparing the session…';
         if (state?.environment == null || failureOf(statuses, 'environment') !== null) {
@@ -173,6 +291,26 @@ export const RecordingToolbar = ({ backButton }: { backButton: ReactNode }) => {
         if (task.trim() === '') return 'Add a task to start recording';
         return 'Start an episode to capture the current task.';
     };
+
+    // The simulation records the episodes itself: the manual controls stay in the recording panel.
+    if (autopilot) {
+        return (
+            <div className={classes.toolbar} aria-label='Episode controls' role='region'>
+                {backButton}
+                <div className={classes.toolbarStatus} role='status'>
+                    {recordingAutomatically && <span className={classes.recordingDot} aria-hidden='true' />}
+                    <div className={classes.statusCopy}>
+                        <strong>{recordingAutomatically ? 'Recording automatically' : 'Automatic recording'}</strong>
+                        <span className={classes.hint}>
+                            {recordingAutomatically
+                                ? 'The simulation records the episodes: stop it in Session setup.'
+                                : 'Start automatic recording in Session setup to have the simulation record.'}
+                        </span>
+                    </div>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className={classes.toolbar} aria-label='Episode controls' role='region'>
@@ -220,21 +358,38 @@ export const RecordingToolbar = ({ backButton }: { backButton: ReactNode }) => {
 
 export const DatasetRecordingSection = () => {
     const { state } = useRuntimeSession();
-    const { task, setTask, isRecording, isPending, recentTasks } = useRecording();
+    const { task, setTask, isRecording, isPending, isPrepared, recentTasks } = useRecording();
     const dataset = state?.dataset;
-    if (dataset == null) return null;
+    if (state == null || dataset == null) return null;
+    const environment = state.environment ?? null;
+    const autopilot = environment?.autopilot === true;
     const isRateFixed = dataset.fps_fixed || dataset.episodes_recorded > 0;
+    const rate = isRateFixed ? null : (
+        <RecordingRate
+            key={dataset.dataset_id}
+            dataset={dataset}
+            isLocked={isAutopilotRecording(state.autopilot_recording)}
+        />
+    );
 
     return (
         <Flex direction='column' gap='size-150'>
-            {!isRateFixed && <RecordingRate key={dataset.dataset_id} dataset={dataset} />}
-            <CurrentTaskPicker
-                dataset_id={dataset.dataset_id}
-                task={task}
-                onChange={setTask}
-                recentTasks={recentTasks}
-                isReadOnly={isRecording || isPending}
-            />
+            {environment !== null && <TeleoperatorChoice environment={environment} />}
+            {rate}
+            {autopilot && environment !== null ? (
+                <>
+                    <AutopilotStatus recording={state.autopilot_recording} />
+                    <AutopilotRecording robot_id={environment.robot_id} canRecord={isPrepared} />
+                </>
+            ) : (
+                <CurrentTaskPicker
+                    dataset_id={dataset.dataset_id}
+                    task={task}
+                    onChange={setTask}
+                    recentTasks={recentTasks}
+                    isReadOnly={isRecording || isPending}
+                />
+            )}
         </Flex>
     );
 };

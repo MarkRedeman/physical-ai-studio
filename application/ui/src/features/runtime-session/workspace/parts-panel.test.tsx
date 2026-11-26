@@ -1,11 +1,10 @@
 import { rs } from '@rstest/core';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { HttpResponse } from 'msw';
 
 import { http } from '../../../api/utils';
 import { server } from '../../../msw-node-setup';
-import { getMockedFollowerRobot, getMockedLeaderRobot } from '../../../test-utils/mocks/mock-robot';
+import { getMockedFollowerRobot, getMockedLeaderRobot, robotJsonResponse } from '../../../test-utils/mocks/mock-robot';
 import { getMockedSessionEnvironment } from '../../../test-utils/mocks/mock-runtime-session';
 import { render } from '../../../test-utils/render';
 import { Statuses } from '../runtime-session-provider';
@@ -25,7 +24,7 @@ const options = { route: '/projects/project-1', path: '/projects/:project_id' };
 beforeEach(() =>
     server.use(
         http.get('/api/projects/{project_id}/robots/{robot_id}', ({ params }) =>
-            HttpResponse.json(params.robot_id === 'leader-1' ? getMockedLeaderRobot() : getMockedFollowerRobot())
+            robotJsonResponse(params.robot_id === 'leader-1' ? getMockedLeaderRobot() : getMockedFollowerRobot())
         )
     )
 );

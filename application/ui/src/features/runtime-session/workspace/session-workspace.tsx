@@ -243,7 +243,8 @@ const Sections = ({ initialMode }: { initialMode: ModeKey }) => {
                     detailsId={deviceDetailsId}
                     control={state?.control}
                 />
-                {environment?.leader_id != null && <TeleoperationPanel />}
+                {/* The simulation's autopilot leads the follower while it records: teleoperation is refused then. */}
+                {environment?.leader_id != null && environment.autopilot !== true && <TeleoperationPanel />}
                 {SHOW_HOME_POSITION && environment != null && <HomePosition />}
             </WorkspaceSection>
             <RadioGroup

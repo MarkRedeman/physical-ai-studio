@@ -1,10 +1,9 @@
 import { screen, within } from '@testing-library/react';
-import { HttpResponse } from 'msw';
 
 import { SchemaSessionState } from '../../../api/openapi-spec';
 import { http } from '../../../api/utils';
 import { server } from '../../../msw-node-setup';
-import { getMockedFollowerRobot, getMockedLeaderRobot } from '../../../test-utils/mocks/mock-robot';
+import { getMockedFollowerRobot, getMockedLeaderRobot, robotJsonResponse } from '../../../test-utils/mocks/mock-robot';
 import { getMockedSessionEnvironment } from '../../../test-utils/mocks/mock-runtime-session';
 import { render } from '../../../test-utils/render';
 import { TELEOP_CONTROL } from '../cells/robot-cell';
@@ -28,7 +27,7 @@ const renderRobots = (control: SchemaSessionState['control'] = null, overrides: 
 beforeEach(() =>
     server.use(
         http.get('/api/projects/{project_id}/robots/{robot_id}', ({ params }) =>
-            HttpResponse.json(params.robot_id === 'leader-1' ? getMockedLeaderRobot() : getMockedFollowerRobot())
+            robotJsonResponse(params.robot_id === 'leader-1' ? getMockedLeaderRobot() : getMockedFollowerRobot())
         )
     )
 );

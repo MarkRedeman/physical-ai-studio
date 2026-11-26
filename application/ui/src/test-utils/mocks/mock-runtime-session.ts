@@ -21,6 +21,7 @@ export const getMockedSessionEnvironment = (
     name: 'Workbench',
     robot_id: 'robot-1',
     leader_id: null,
+    autopilot: false,
     joint_names: [],
     cameras: [],
     ...overrides,
@@ -42,5 +43,6 @@ export const getMockedRuntimeSession = (overrides: Partial<SchemaSessionState> =
     dataset: getMockedSessionDataset(),
     model: null,
     control: null,
+    autopilot_recording: null,
     ...overrides,
 });

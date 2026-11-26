@@ -10,10 +10,15 @@ import { server } from '../../../msw-node-setup';
 import { getMockedDataset } from '../../../test-utils/mocks/mock-dataset';
 import { getMockedEpisodes } from '../../../test-utils/mocks/mock-episode';
 import { getMockedModel } from '../../../test-utils/mocks/mock-model';
-import { getMockedRuntimeSession, getMockedSessionDataset } from '../../../test-utils/mocks/mock-runtime-session';
+import {
+    getMockedRuntimeSession,
+    getMockedSessionDataset,
+    getMockedSessionEnvironment,
+} from '../../../test-utils/mocks/mock-runtime-session';
 import { getMockedUserSettings } from '../../../test-utils/mocks/mock-settings';
 import { render } from '../../../test-utils/render';
 import { Statuses } from '../runtime-session-provider';
+import * as actualProvider from '../runtime-session-provider' with { rstest: 'importActual' };
 import { SessionWorkspace } from './session-workspace';
 
 const send = rs.fn();
@@ -21,16 +26,25 @@ const act = rs.fn();
 let state = getMockedRuntimeSession();
 let statuses: Statuses = {};
 let pendingPart: string | null = null;
+let autopilotSupport: { supported: boolean; reason: string | null; options: string[] } = {
+    supported: true,
+    reason: null,
+    options: ['max_attempts', 'recovery_fraction'],
+};
 
 rs.mock('../runtime-session-provider', () => ({
+    ERROR_TOAST: {},
     useRuntimeSession: () => ({ state, statuses, send, isLoading: false }),
     failureOf: (values: Statuses, part: string) => (values[part]?.state === 'failed' ? values[part].error : null),
+    savedEnvironmentDraft: actualProvider.savedEnvironmentDraft,
 }));
 rs.mock('../session-viewer', () => ({ SessionViewer: () => <div>Live camera views</div> }));
 rs.mock('./part-controls', () => ({
     PartControlsProvider: ({ children }: { children: ReactNode }) => children,
     usePartControls: () => ({ pendingPart, act }),
 }));
+
+const SIMULATED_ROBOT_TYPE = 'MuJoCo_SO101_Follower';
 
 const renderWorkspace = () =>
     render(<SessionWorkspace initialMode='record' cancelHref='/projects' />, {
@@ -42,6 +56,7 @@ beforeEach(() => {
     state = getMockedRuntimeSession();
     statuses = {};
     pendingPart = null;
+    autopilotSupport = { supported: true, reason: null, options: ['max_attempts', 'recovery_fraction'] };
     send.mockReset().mockResolvedValue({ ok: true });
     act.mockReset();
     server.use(
@@ -50,7 +65,45 @@ beforeEach(() => {
         http.get('/api/dataset/{dataset_id}', () =>
             HttpResponse.json(getMockedDataset({ default_task: 'Pick up the cube' }))
         ),
-        http.get('/api/projects/{project_id}/models', () => HttpResponse.json([]))
+        http.get('/api/projects/{project_id}/models', () => HttpResponse.json([])),
+        http.get('/api/robots/catalog', () =>
+            HttpResponse.json([
+                {
+                    type: SIMULATED_ROBOT_TYPE,
+                    display_name: 'MuJoCo SO101 Follower',
+                    role: 'follower',
+                    urdf_path: '',
+                    package_map: {},
+                    joint_map: {},
+                    simulation: {
+                        scenes: [{ id: 'conveyor', display_name: 'Conveyor', description: '' }],
+                        default_scene: 'conveyor',
+                    },
+                },
+            ] as never)
+        ),
+        http.get('/api/projects/{project_id}/robots', () =>
+            HttpResponse.json([{ id: 'robot-1', name: 'Sim arm', type: SIMULATED_ROBOT_TYPE, payload: {} }] as never)
+        ),
+        http.get('/api/projects/{project_id}/environments', () =>
+            HttpResponse.json([
+                {
+                    id: 'environment-1',
+                    name: 'Workbench',
+                    robots: [{ robot_id: 'robot-1', tele_operator: { type: 'none' } }],
+                    cameras: [],
+                },
+            ] as never)
+        ),
+        http.get('/api/projects/{project_id}/robots/{robot_id}/simulation', () =>
+            HttpResponse.json({
+                running: true,
+                started_by: 'studio',
+                owner_name: 'arm',
+                cameras: [],
+                autopilot_support: autopilotSupport,
+            } as never)
+        )
     );
 });
 
@@ -257,5 +310,147 @@ describe('SessionWorkspace', () => {
         renderWorkspace();
         expect(await screen.findByRole('radio', { name: 'Inference' })).toBeDisabled();
         expect(screen.queryByText(/before switching modes/)).not.toBeInTheDocument();
+    });
+});
+
+const AUTOPILOT_RECORDING = {
+    phase: 'recording' as const,
+    message: '',
+    task: 'Put the red cube in the blue bucket.',
+    saved: 0,
+    discarded: 0,
+    discards: {},
+    max_episodes: 0,
+};
+
+describe('SessionWorkspace with a simulated follower', () => {
+    it('lets the autopilot lead this session without editing the saved environment', async () => {
+        const user = userEvent.setup();
+        renderWorkspace();
+
+        await user.click(await screen.findByRole('button', { name: /Teleoperator/ }));
+        await user.click(await screen.findByRole('option', { name: 'Autopilot (simulation)' }));
+
+        await waitFor(() =>
+            expect(send).toHaveBeenCalledWith({
+                command: 'load_environment',
+                environment: {
+                    id: 'environment-1',
+                    name: 'Workbench',
+                    robots: [{ robot_id: 'robot-1', tele_operator: { type: 'autopilot' } }],
+                    cameras: [],
+                },
+                unload_incompatible: false,
+            })
+        );
+    });
+
+    it('shows what the autopilot does while it leads, from the session', async () => {
+        state = getMockedRuntimeSession({
+            environment: getMockedSessionEnvironment({ autopilot: true, leader_id: 'autopilot-leader' }),
+            dataset: getMockedSessionDataset({ is_recording: true }),
+            autopilot_recording: AUTOPILOT_RECORDING,
+        });
+        renderWorkspace();
+
+        expect(await screen.findByText('Autopilot: leading: Put the red cube in the blue bucket.')).toBeInTheDocument();
+        // The simulation records the episodes: no manual ones, and teleoperation goes with the recording.
+        expect(screen.queryByRole('switch', { name: 'Teleoperate' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Start episode/ })).not.toBeInTheDocument();
+    });
+
+    it('shows no autopilot state for a leader arm', async () => {
+        renderWorkspace();
+
+        expect(await screen.findByRole('button', { name: /Teleoperator/ })).toBeInTheDocument();
+        expect(screen.queryByText(/Autopilot:/)).not.toBeInTheDocument();
+    });
+});
+
+describe('SessionWorkspace recording automatically', () => {
+    it('starts and stops automatic recording on the session, with no relay', async () => {
+        state = getMockedRuntimeSession({ environment: getMockedSessionEnvironment({ autopilot: true }) });
+        const user = userEvent.setup();
+        renderWorkspace();
+
+        await user.click(await screen.findByRole('button', { name: 'Record automatically' }));
+
+        await waitFor(() =>
+            expect(send).toHaveBeenCalledWith({
+                command: 'start_autopilot_recording',
+                dataset_id: 'dataset-1',
+                options: { max_episodes: 0, max_attempts: null, recovery_fraction: null },
+            })
+        );
+        expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ command: 'set_control' }));
+    });
+
+    it('shows the run, its discards and how to stop it while it runs', async () => {
+        state = getMockedRuntimeSession({
+            environment: getMockedSessionEnvironment({ autopilot: true }),
+            dataset: getMockedSessionDataset({ is_recording: true }),
+            autopilot_recording: {
+                ...AUTOPILOT_RECORDING,
+                saved: 2,
+                discarded: 3,
+                discards: { failure: 2, stale_stream: 1 },
+                max_episodes: 5,
+            },
+        });
+        const user = userEvent.setup();
+        renderWorkspace();
+
+        expect(await screen.findByText('Task: Put the red cube in the blue bucket.')).toBeInTheDocument();
+        expect(
+            screen.getByText('Saved 2 of 5, discarded 3 (2 failed, 1 a camera stopped sending)')
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Start episode/ })).not.toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: /Teleoperator/ })).toBeDisabled();
+
+        await user.click(screen.getByRole('button', { name: 'Stop recording' }));
+        await waitFor(() => expect(send).toHaveBeenCalledWith({ command: 'stop_autopilot_recording' }));
+    });
+
+    it('says why a run failed', async () => {
+        state = getMockedRuntimeSession({
+            environment: getMockedSessionEnvironment({ autopilot: true }),
+            autopilot_recording: {
+                phase: 'failed',
+                message: 'No new samples from leader (0.61 s): the follower holds where it is.',
+                saved: 1,
+                discarded: 1,
+                discards: { aborted: 1 },
+                max_episodes: 0,
+            },
+        });
+        renderWorkspace();
+
+        expect(await screen.findByText('Failed')).toBeInTheDocument();
+        expect(
+            screen.getByText('No new samples from leader (0.61 s): the follower holds where it is.')
+        ).toBeInTheDocument();
+        expect(screen.getByText('Autopilot: off, it leads while you record automatically')).toBeInTheDocument();
+        // Enabled once the simulation reports it can record.
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Record automatically' })).toBeEnabled());
+    });
+
+    it('does not offer to start where the simulation reports it cannot record', async () => {
+        state = getMockedRuntimeSession({ environment: getMockedSessionEnvironment({ autopilot: true }) });
+        autopilotSupport = {
+            supported: false,
+            reason: 'The native MuJoCo viewer is open: use the web viewer to record automatically.',
+            options: [],
+        };
+        renderWorkspace();
+
+        expect(await screen.findByText(/native MuJoCo viewer is open/)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Record automatically' })).toBeDisabled();
+    });
+
+    it('offers no automatic recording for a leader arm', async () => {
+        renderWorkspace();
+
+        expect(await screen.findByRole('button', { name: /Start episode/ })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Record automatically' })).not.toBeInTheDocument();
     });
 });

@@ -52,7 +52,7 @@ describe('PartControlsProvider loading an environment draft', () => {
 
         await userEvent.setup().click(screen.getByRole('button', { name: 'Load it' }));
 
-        expect(await screen.findByText('Unload parts that no longer fit?')).toBeInTheDocument();
+        expect(await screen.findByText('Update session setup?')).toBeInTheDocument();
         await waitFor(() =>
             expect(send).toHaveBeenCalledWith({
                 command: 'load_environment',

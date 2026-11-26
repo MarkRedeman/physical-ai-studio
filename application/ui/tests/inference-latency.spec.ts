@@ -5,6 +5,7 @@ import { getMockedEnvironment } from '../src/test-utils/mocks/mock-environment';
 import { getMockedInferenceMetrics } from '../src/test-utils/mocks/mock-inference-metrics';
 import { getMockedModel } from '../src/test-utils/mocks/mock-model';
 import { getMockedProject } from '../src/test-utils/mocks/mock-project';
+import { robotJsonResponse } from '../src/test-utils/mocks/mock-robot';
 import { getMockedRuntimeSession } from '../src/test-utils/mocks/mock-runtime-session';
 import { getMockedUserSettings } from '../src/test-utils/mocks/mock-settings';
 import { expect, http, test } from './fixtures';
@@ -29,7 +30,7 @@ test('shows live chunk latency and clears it when inference stops or restarts', 
         ),
         http.get('/api/models/{model_id}', () => HttpResponse.json({ model: getMockedModel(), exports: [] })),
         http.get('/api/projects/{project_id}/robots/{robot_id}', () =>
-            HttpResponse.json({
+            robotJsonResponse({
                 id: 'robot-1',
                 name: 'Demo follower',
                 type: 'demo-robot',
