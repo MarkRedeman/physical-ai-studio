@@ -30,7 +30,8 @@ const renderInference = () =>
         <InferenceProvider>
             <InferenceMode />
             <InferenceToolbar backButton={null} />
-        </InferenceProvider>
+        </InferenceProvider>,
+        { route: '/projects/project-1/inference', path: '/projects/:project_id/inference' }
     );
 
 describe('InferenceMode', () => {

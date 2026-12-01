@@ -12,9 +12,23 @@ import { http } from '../../../api/utils';
 import { server } from '../../../msw-node-setup';
 import { render } from '../../../test-utils/render';
 import { useProjectId } from '../../projects/use-project';
-import { RuntimeSessionProvider } from '../runtime-session-provider';
-import { InferenceMode } from './inference-mode';
-import { InferenceSettingsProvider } from './inference-settings';
+import { RuntimeSessionProvider, useRuntimeSession } from '../runtime-session-provider';
+import { InferenceMode, InferenceProvider, InferenceToolbar } from './inference-mode';
+import { useSessionMode } from './session-mode';
+
+type RunCommand = Parameters<ReturnType<typeof useSessionMode>['run']>[0];
+
+// The commands the mode runs go through the session of the project that shows them.
+const run = { current: null as ((command: RunCommand) => Promise<unknown>) | null };
+
+rs.mock('./part-controls', () => ({ usePartControls: () => ({ pendingPart: null }) }));
+rs.mock('./session-mode', () => ({
+    useSessionMode: () => ({
+        mode: 'inference',
+        isPending: false,
+        run: (command: RunCommand) => run.current?.(command) ?? Promise.resolve({ ok: true }),
+    }),
+}));
 
 // model-a and model-m are project-1's, model-p2 is project-2's; model-m takes a fixed set of tasks.
 const DEFAULT_TASKS: Record<string, string> = {
@@ -74,23 +88,32 @@ const report = (project: string, model_id: string) =>
         } as MessageEvent)
     );
 
+/** The session's ``send``, which the mocked mode uses to run a command. */
+const SendBridge = () => {
+    const { send } = useRuntimeSession();
+    run.current = send;
+    return null;
+};
+
 const Workspace = () => {
     const { project_id } = useProjectId();
     const navigate = useNavigate();
     return (
         <RuntimeSessionProvider project_id={project_id} environment={null}>
-            <InferenceSettingsProvider>
+            <SendBridge />
+            <InferenceProvider>
                 <InferenceMode />
-            </InferenceSettingsProvider>
+                <InferenceToolbar backButton={null} />
+            </InferenceProvider>
             <button onClick={() => navigate('/projects/project-2/inference')}>Open project-2</button>
         </RuntimeSessionProvider>
     );
 };
 
-/** The task the next Play sends, on ``project``'s session. */
+/** The task the next run sends, on ``project``'s session. */
 const played = async (project: string) => {
     const before = sent.length;
-    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Run model' }));
     await waitFor(() => expect(sent.slice(before).some((message) => message.command === 'set_control')).toBe(true));
     const command = sent.slice(before).find((message) => message.command === 'set_control');
     expect(command?.project).toBe(project);

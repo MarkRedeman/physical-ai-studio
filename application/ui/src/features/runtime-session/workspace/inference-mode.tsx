@@ -1,4 +1,4 @@
-import { createContext, ReactNode, useContext, useEffect, useState } from 'react';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
     Button,
@@ -13,12 +13,15 @@ import {
     Slider,
     Text,
     TextArea,
+    toast,
 } from '@geti-ui/ui';
 
 import { $api } from '../../../api/client';
 import { SchemaExecutionConfig, SchemaModelControlConfig, SchemaSessionModel } from '../../../api/openapi-spec';
 import { INFERENCE_BACKENDS } from '../../models/inference-backends';
+import { useProjectId } from '../../projects/use-project';
 import { failureOf, useRuntimeSession } from '../runtime-session-provider';
+import { HZ_RANGE, projectStorage, Settings, StoredSettings, THRESHOLD_RANGE } from './inference-settings';
 import { usePartControls } from './part-controls';
 import { PartRow } from './parts-panel';
 import { useSessionMode } from './session-mode';
@@ -31,8 +34,11 @@ const EXECUTION_MODES: { key: SchemaExecutionConfig['mode']; label: string }[] =
     { key: 'async', label: 'Asynchronous' },
 ];
 
-/** The default task of the dataset the loaded model was trained on, or none. */
-const useDefaultTask = (model_id: string | undefined) => {
+/**
+ * The default task of the dataset ``model_id`` was trained on: empty if none, undefined while
+ * it is not known, which includes a failed fetch: a reload or the next load tries again.
+ */
+const useDefaultTask = (model_id: string | undefined): string | undefined => {
     const { data: model } = $api.useQuery(
         'get',
         '/api/models/{model_id}',
@@ -50,24 +56,82 @@ const useDefaultTask = (model_id: string | undefined) => {
         },
         { enabled: dataset_id !== undefined }
     );
-    return dataset?.default_task ?? '';
+    if (model === undefined) {
+        return undefined;
+    }
+    if (dataset_id === undefined) {
+        return '';
+    }
+    return dataset === undefined ? undefined : (dataset.default_task ?? '');
+};
+
+const STORAGE_FAILED_MESSAGE =
+    'This browser does not let Studio store the inference settings: they will not be kept after a reload.';
+
+/** The settings of this project, kept in the tab so a reload starts from what the operator last set. */
+const useInferenceSettings = () => {
+    const { project_id } = useProjectId();
+    // The provider remounts with the session when another project opens in place.
+    const storage = useMemo(() => projectStorage(project_id), [project_id]);
+    const [opened, setOpened] = useState<StoredSettings>(() => storage.readAll());
+
+    const update = useCallback(
+        (change: Partial<Settings>) => {
+            const stored = storage.write(change);
+            setOpened((open) => ({
+                ...open,
+                settings: { ...open.settings, ...change },
+                failed: open.failed || !stored,
+            }));
+        },
+        [storage]
+    );
+
+    // Once per workspace, and only for one that is shown.
+    const warned = useRef(false);
+    useEffect(() => {
+        if (opened.failed && !warned.current) {
+            warned.current = true;
+            toast.info(STORAGE_FAILED_MESSAGE);
+        }
+    }, [opened.failed]);
+
+    return { settings: opened.settings, update };
 };
 
 const useInferenceState = () => {
     const { state, statuses, isLoading } = useRuntimeSession();
     const { pendingPart } = usePartControls();
     const { mode: selectedMode, run, isPending } = useSessionMode();
-    const defaultTask = useDefaultTask(state?.model?.model_id);
-    const [task, setTask] = useState(defaultTask);
-    const [executionMode, setExecutionMode] = useState<SchemaExecutionConfig['mode']>('sync');
-    const [threshold, setThreshold] = useState(0.5);
-    // Use the model's training fps once exports record it.
-    const [hz, setHz] = useState(30);
-    useEffect(() => setTask(defaultTask), [defaultTask]);
+    const model_id = state?.model?.model_id;
+    const defaultTask = useDefaultTask(model_id);
+    const { settings, update } = useInferenceSettings();
+    const { task, mode: executionMode, threshold, hz } = settings;
+
+    // Each model loaded owes its default task, which fills the task once known if the task is empty.
+    // A failed fetch leaves it owed, for a reload or the next load of that model.
+    useEffect(() => {
+        if (model_id === undefined) {
+            return;
+        }
+        if (model_id !== settings.modelId) {
+            update({ modelId: model_id, fillPending: true });
+        } else if (settings.fillPending && defaultTask !== undefined) {
+            update(task === '' ? { task: defaultTask, taskEdited: false, fillPending: false } : { fillPending: false });
+        }
+    }, [update, model_id, defaultTask, settings.modelId, settings.fillPending, task]);
 
     // A model trained on a fixed set of tasks only takes one of them.
     const tasks = state?.model?.tasks ?? [];
     const selectedTask = tasks.length > 0 && !tasks.includes(task) ? tasks[0] : task;
+
+    // Keep the one shown as the task, so a free-text model loaded next starts from what ran,
+    // unless the operator set a task.
+    useEffect(() => {
+        if (selectedTask !== settings.task && !settings.taskEdited) {
+            update({ task: selectedTask });
+        }
+    }, [selectedTask, settings.task, settings.taskEdited, update]);
 
     const isRunning = state?.control?.type === 'model';
     const isRecording = state?.dataset?.is_recording ?? false;
@@ -99,15 +163,15 @@ const useInferenceState = () => {
 
     return {
         task,
-        setTask,
+        setTask: (value: string) => update({ task: value, taskEdited: true }),
         tasks,
         selectedTask,
         executionMode,
-        setExecutionMode,
+        setExecutionMode: (value: SchemaExecutionConfig['mode']) => update({ mode: value }),
         threshold,
-        setThreshold,
+        setThreshold: (value: number) => update({ threshold: value }),
         hz,
-        setHz,
+        setHz: (value: number) => update({ hz: value }),
         isRunning,
         isRecording,
         isLocked,
@@ -227,9 +291,9 @@ export const InferenceMode = () => {
                             <Slider
                                 label='Action rate'
                                 width='100%'
-                                minValue={5}
-                                maxValue={100}
-                                step={5}
+                                minValue={HZ_RANGE.min}
+                                maxValue={HZ_RANGE.max}
+                                step={HZ_RANGE.step}
                                 value={hz}
                                 onChange={setHz}
                                 getValueLabel={(value) => `${value} Hz`}
@@ -239,9 +303,9 @@ export const InferenceMode = () => {
                                 <Slider
                                     label='Request threshold'
                                     width='100%'
-                                    minValue={0}
-                                    maxValue={1}
-                                    step={0.05}
+                                    minValue={THRESHOLD_RANGE.min}
+                                    maxValue={THRESHOLD_RANGE.max}
+                                    step={THRESHOLD_RANGE.step}
                                     value={threshold}
                                     onChange={setThreshold}
                                     formatOptions={{ style: 'percent' }}
