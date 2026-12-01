@@ -17,14 +17,6 @@ from pydantic import BaseModel, Field
 from schemas.base import UTCDatetime
 from schemas.environment import CameraEnvironmentConfiguration, RobotEnvironmentConfiguration
 from schemas.model_export import VariantId
-from schemas.home_position import (
-    CancelHomeReturnCommand,
-    CaptureHomePositionCommand,
-    HomeCapability,
-    HomeMotion,
-    RenewHomeReturnCommand,
-    ReturnHomeCommand,
-)
 
 
 class EnvironmentDraft(BaseModel):
@@ -234,19 +226,11 @@ class SetControlCommand(BaseModel):
     """Operator takeovers reject an open episode instead of implicitly discarding it."""
 
 
-class CheckRecordingIdleCommand(BaseModel):
-    """Validate an idle recorder before changing UI mode without starting/stopping control."""
-
-    command: Literal["check_recording_idle"] = "check_recording_idle"
-    request_id: str
-
-
 RuntimeSessionCommand = Annotated[
     LoadEnvironmentCommand
     | UnloadEnvironmentCommand
     | ReloadEnvironmentCommand
     | SetControlCommand
-    | CheckRecordingIdleCommand
     | LoadDatasetCommand
     | UnloadDatasetCommand
     | LoadModelCommand
@@ -255,11 +239,7 @@ RuntimeSessionCommand = Annotated[
     | SaveEpisodeCommand
     | DiscardEpisodeCommand
     | StartAutopilotRecordingCommand
-    | StopAutopilotRecordingCommand
-    | CaptureHomePositionCommand
-    | ReturnHomeCommand
-    | RenewHomeReturnCommand
-    | CancelHomeReturnCommand,
+    | StopAutopilotRecordingCommand,
     Field(discriminator="command"),
 ]
 
@@ -304,7 +284,6 @@ class SessionEnvironment(BaseModel):
     """Whether the simulation's autopilot leads the follower: it leads only while autopilot recording runs."""
     joint_names: list[str]
     cameras: list[SessionCamera]
-    home_capability: HomeCapability | None = None
 
 
 class SessionDataset(BaseModel):
@@ -383,7 +362,6 @@ class SessionState(BaseModel):
     model: SessionModel | None = None
     autopilot_recording: AutopilotRecordingState | None = None
     """The running or last autopilot recording of this session; ``None`` before the first."""
-    home_motion: HomeMotion | None = None
 
 
 class StateMessage(BaseModel):

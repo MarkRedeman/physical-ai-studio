@@ -8,8 +8,6 @@ import { $api } from '../../../api/client';
 import { useProjectId } from '../../projects/use-project';
 import { failureOf, SessionPartName, useRuntimeSession } from '../runtime-session-provider';
 import { SessionViewer } from '../session-viewer';
-import { HomePosition, HomeReturnBanner } from './home-position';
-import { HomePositionProvider } from './home-position-provider';
 import { InferenceLatencyFooter } from './inference-latency-footer';
 import { InferenceMode, InferenceModelSummary, InferenceProvider, InferenceToolbar } from './inference-mode';
 import { useSurfaceActivation } from './mode-card-interaction';
@@ -23,9 +21,6 @@ import { TeleoperationPanel } from './teleoperation-panel';
 import classes from './session-workspace.module.css';
 
 export type { ModeKey } from './session-mode';
-
-// Experimental: keep the entry point hidden until the next home-position iteration is ready.
-const SHOW_HOME_POSITION = false;
 
 interface SessionWorkspaceProps {
     initialMode: ModeKey;
@@ -245,7 +240,6 @@ const Sections = ({ initialMode }: { initialMode: ModeKey }) => {
                 />
                 {/* The simulation's autopilot leads the follower while it records: teleoperation is refused then. */}
                 {environment?.leader_id != null && environment.autopilot !== true && <TeleoperationPanel />}
-                {SHOW_HOME_POSITION && environment != null && <HomePosition />}
             </WorkspaceSection>
             <RadioGroup
                 aria-label='Session mode'
@@ -282,7 +276,6 @@ const WorkspaceContent = ({ initialMode, cancelHref, backButton }: SessionWorksp
     return (
         <div className={classes.workspace}>
             <div className={classes.sessionControls}>
-                <HomeReturnBanner />
                 {mode === 'record' ? <RecordingToolbar backButton={back} /> : <InferenceToolbar backButton={back} />}
             </div>
             <div className={classes.workspaceBody}>
@@ -302,20 +295,14 @@ const WorkspaceContent = ({ initialMode, cancelHref, backButton }: SessionWorksp
 /** Both mode cards stay visible; selection changes the primary action, not the layout. */
 export const SessionWorkspace = ({ initialMode, cancelHref, backButton }: SessionWorkspaceProps) => (
     <PartControlsProvider>
-        <HomePositionProvider>
-            <SessionModeProvider initialMode={initialMode}>
-                <Suspense fallback={<Loading mode='inline' />}>
-                    <RecordingProvider>
-                        <InferenceProvider>
-                            <WorkspaceContent
-                                initialMode={initialMode}
-                                cancelHref={cancelHref}
-                                backButton={backButton}
-                            />
-                        </InferenceProvider>
-                    </RecordingProvider>
-                </Suspense>
-            </SessionModeProvider>
-        </HomePositionProvider>
+        <SessionModeProvider initialMode={initialMode}>
+            <Suspense fallback={<Loading mode='inline' />}>
+                <RecordingProvider>
+                    <InferenceProvider>
+                        <WorkspaceContent initialMode={initialMode} cancelHref={cancelHref} backButton={backButton} />
+                    </InferenceProvider>
+                </RecordingProvider>
+            </Suspense>
+        </SessionModeProvider>
     </PartControlsProvider>
 );
