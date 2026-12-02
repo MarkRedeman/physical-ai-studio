@@ -72,11 +72,27 @@ class TestCameraWorker:
             _enter_and_leave(CameraWorker(config, store, "cam", is_locked=True))
             mock_build.assert_called_once_with(config=config, validate_on_connect=False, overwrite_settings=False)
 
-    def test_lifecycle_skips_disconnect_if_not_connected(self, store):
+    def test_lifecycle_releases_resources_even_if_not_connected(self, store):
         with patch("workers.camera_worker.build_shared_camera") as mock_build:
             mock_build.return_value.is_connected = False
             _enter_and_leave(CameraWorker(_make_config(), store, "cam"))
-            mock_build.return_value.disconnect.assert_not_called()
+            mock_build.return_value.disconnect.assert_called_once()
+
+    def test_failed_open_releases_partial_connection(self, store):
+        with patch("workers.camera_worker.build_shared_camera") as build:
+            camera = build.return_value
+            camera.connect.side_effect = RuntimeError("partial attachment failed")
+            camera.is_connected = False
+            with pytest.raises(RuntimeError, match="partial attachment failed"):
+                _enter_and_leave(CameraWorker(_make_config(), store, "cam"))
+            camera.disconnect.assert_called_once()
+
+    def test_failed_open_preserves_original_error_if_cleanup_fails(self, store):
+        with patch("workers.camera_worker.build_shared_camera") as build:
+            build.return_value.connect.side_effect = RuntimeError("original connection error")
+            build.return_value.disconnect.side_effect = RuntimeError("cleanup error")
+            with pytest.raises(RuntimeError, match="original connection error"):
+                _enter_and_leave(CameraWorker(_make_config(), store, "cam"))
 
     def test_run_loop_writes_frames_into_the_store_until_stopped(self, store):
         worker = CameraWorker(_make_config(), store, "cam")
@@ -198,6 +214,7 @@ class TestCameraReconnect:
             asyncio.run(worker.run_loop(_frozen_camera()))
 
         assert mock_build.call_count == 3
+        assert absent.disconnect.call_count == 2
         assert store.read_observation("cam").timestamp == 6.0
 
     def test_a_stop_while_reopening_ends_the_loop(self, store):

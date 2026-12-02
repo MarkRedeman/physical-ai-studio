@@ -1,8 +1,8 @@
-import asyncio
 import time
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager, nullcontext, suppress
 
+import anyio
 import cv2
 from loguru import logger
 from physicalai.capture import SharedCamera
@@ -73,7 +73,7 @@ class CameraWorker(ThreadWorker[SharedCamera]):
         finally:
             logger.info("Camera run loop stopped. Disconnecting")
             # Whichever camera is open now: a reconnect replaces the one yielded.
-            if self._camera is not None and self._camera.is_connected:
+            if self._camera is not None:
                 self._camera.disconnect()
 
     def _open(self) -> SharedCamera:
@@ -82,7 +82,12 @@ class CameraWorker(ThreadWorker[SharedCamera]):
             validate_on_connect=False,
             overwrite_settings=not self.is_locked,
         )
-        camera.connect()
+        try:
+            camera.connect()
+        except BaseException:
+            with suppress(Exception):
+                camera.disconnect()
+            raise
         return camera
 
     async def run_loop(self, context: SharedCamera) -> None:
@@ -137,7 +142,7 @@ class CameraWorker(ThreadWorker[SharedCamera]):
                 break
             attempts += 1
             try:
-                camera = await asyncio.to_thread(self._open)
+                camera = await anyio.to_thread.run_sync(self._open)
             except Exception as error:
                 logger.debug("Camera {!r} not back yet (attempt {}): {}", self.config.name, attempts, error)
                 continue

@@ -95,3 +95,19 @@ def test_stream_releases_the_camera_once_frames_stop() -> None:
             camera.disconnect.assert_called_once()
     finally:
         app.dependency_overrides.clear()
+
+
+def test_stream_releases_a_failed_connection() -> None:
+    client = _client(CameraClaimRegistry())
+    try:
+        with patch("api.camera.build_shared_camera") as build:
+            camera = build.return_value
+            camera.connect.side_effect = CaptureTimeoutError("partial attachment failed")
+            with (
+                pytest.raises(CaptureTimeoutError, match="partial attachment failed"),
+                client.websocket_connect(f"/api/cameras/ws?camera={quote(_camera_query())}") as websocket,
+            ):
+                websocket.receive_bytes()
+            camera.disconnect.assert_called_once()
+    finally:
+        app.dependency_overrides.clear()

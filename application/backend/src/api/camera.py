@@ -15,7 +15,7 @@ from schemas.camera import SupportedCameraFormat
 from schemas.project_camera import Camera as ProjectCamera
 from schemas.project_camera import CameraAdapter, streamed_camera
 from schemas.robot_stream import ErrorEvent
-from utils.camera_factory import build_shared_camera
+from utils.camera_factory import build_shared_camera, connected_shared_camera
 from workers.rate import Rate
 
 router = APIRouter(prefix="/api/cameras", tags=["Cameras"])
@@ -139,17 +139,13 @@ async def camera_websocket(
             )
         # SharedCamera already captures in its own publisher process; a preview needs no worker.
         shared_camera = build_shared_camera(config=camera, validate_on_connect=False, overwrite_settings=True)
-        await asyncio.to_thread(shared_camera.connect)
-        try:
+        async with connected_shared_camera(shared_camera):
             rate = Rate(camera.payload.fps, name=f"camera-preview-{camera.name}")
             while True:
-                frame = await asyncio.to_thread(shared_camera.read)
+                # Do not detach while an abandoned read thread still uses the subscriber.
+                frame = await anyio.to_thread.run_sync(shared_camera.read)
                 await websocket.send_bytes(await asyncio.to_thread(encode_jpeg_rgb, frame.data))
                 await rate.sleep()
-        finally:
-            # Shielded: a cancelled socket task must still detach from the publisher.
-            with anyio.CancelScope(shield=True):
-                await asyncio.to_thread(shared_camera.disconnect)
     except WebSocketDisconnect:
         pass
     except DeviceInUseError as error:

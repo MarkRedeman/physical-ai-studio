@@ -6,8 +6,11 @@ filters per-driver kwargs so that only constructor-safe parameters reach the cam
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any
 
+import anyio
 from loguru import logger
 from physicalai.capture import CameraType, ColorMode, SharedCamera
 from physicalai.config import Config
@@ -15,6 +18,8 @@ from physicalai.config import Config
 from utils.v4l2_frame_interval import fix_zero_frame_intervals
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
     from schemas.project_camera import Camera
 
 MIGRATED_DRIVERS: frozenset[str] = frozenset({"usb_camera", "realsense", "basler", "ipcam"})
@@ -47,6 +52,44 @@ _ALLOWED_KWARGS: dict[str, frozenset[str]] = {
     "basler": frozenset({"width", "height", "fps"}),
     "ipcam": frozenset({"width", "height", "fps", "url"}),
 }
+
+
+@asynccontextmanager
+async def connected_shared_camera(camera: SharedCamera) -> AsyncIterator[SharedCamera]:
+    """Connect a preview and release even a failed or cancelled attachment.
+
+    Cancellation cannot stop a blocking connect in its thread. Wait for that
+    thread before disconnecting so it cannot attach after cleanup has finished.
+    """
+    connection = asyncio.create_task(asyncio.to_thread(camera.connect))
+    try:
+        with anyio.CancelScope(shield=True):
+            try:
+                await asyncio.shield(connection)
+            except asyncio.CancelledError:
+                # Repeated task.cancel() calls must not cancel the task that
+                # tracks the still-running thread either.
+                while not connection.done():
+                    try:
+                        await asyncio.shield(connection)
+                    except asyncio.CancelledError:
+                        continue
+                    except Exception:
+                        break
+                with suppress(Exception, asyncio.CancelledError):
+                    connection.result()
+                raise
+        yield camera
+    except BaseException:
+        with anyio.CancelScope(shield=True):
+            try:
+                await anyio.to_thread.run_sync(camera.disconnect)
+            except Exception:
+                logger.exception("Camera cleanup failed while handling a preview error")
+        raise
+    else:
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(camera.disconnect)
 
 
 def build_camera_config(config: Camera) -> Config:
