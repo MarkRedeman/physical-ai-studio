@@ -216,7 +216,7 @@ export const InferenceModelSummary = ({
             <PartRow
                 label='Model'
                 name={model.name}
-                detail={`${info?.label ?? model.backend} · ${model.device}`}
+                detail={`${info?.label ?? model.backend} · ${model.variant ?? 'original'} · ${model.device}`}
                 error={error}
                 isPending={isPending}
             />

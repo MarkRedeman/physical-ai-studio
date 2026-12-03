@@ -15,10 +15,11 @@ rs.mock('../runtime-session-provider', () => ({
 }));
 
 const CurrentPath = () => <output aria-label='Current path'>{useLocation().pathname}</output>;
+const onNotSaved = rs.fn();
 const renderButton = () =>
     render(
         <>
-            <BackToDatasetButton dataset_id='dataset-1' />
+            <BackToDatasetButton dataset_id='dataset-1' onNotSaved={onNotSaved} />
             <CurrentPath />
         </>,
         {
@@ -30,6 +31,7 @@ const renderButton = () =>
 beforeEach(() => {
     state = getMockedRuntimeSession();
     send.mockReset().mockResolvedValue({ ok: true });
+    onNotSaved.mockReset();
 });
 
 it('waits for the dataset to finish saving before leaving', async () => {
@@ -52,12 +54,14 @@ it('waits for the dataset to finish saving before leaving', async () => {
     );
 });
 
-it('stays in the session if saving fails', async () => {
-    send.mockResolvedValue({ ok: false, error: { message: 'Disk full' } });
+it('hands the page why saving failed, instead of leaving', async () => {
+    send.mockResolvedValue({ ok: false, error: { message: 'Disk full', error_code: 'recording_not_saved' } });
     const user = userEvent.setup();
     renderButton();
     await user.click(screen.getByRole('button', { name: 'Back to dataset' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Back to dataset' })).toBeEnabled());
+    await waitFor(() =>
+        expect(onNotSaved).toHaveBeenCalledWith({ message: 'Disk full', known: true, dataset_id: 'dataset-1' })
+    );
     expect(screen.getByLabelText('Current path')).toHaveTextContent('/record');
 });
 

@@ -7,10 +7,30 @@ import { useNavigate } from 'react-router';
 
 import { paths } from '../../../paths';
 import { useProjectId } from '../../projects/use-project';
-import { ERROR_TOAST, useRuntimeSession } from '../runtime-session-provider';
+import { useRuntimeSession } from '../runtime-session-provider';
 
-/** Finish copying session episodes into the selected dataset before navigating away. */
-export const BackToDatasetButton = ({ dataset_id }: { dataset_id: string }) => {
+/** Why finishing did not end on the dataset page, and which dataset to leave for. */
+export interface NotSaved {
+    message: string;
+    /** The backend confirmed the recording is not in the dataset; otherwise nobody can tell whether it is. */
+    known: boolean;
+    dataset_id: string;
+}
+
+/**
+ * Finish copying session episodes into the selected dataset before navigating away.
+ *
+ * Unloading the dataset copies what this session recorded into it, so waiting for that ack before
+ * leaving means the dataset page shows the new episodes. One finish at a time. When the ack fails,
+ * ``onNotSaved`` gets why, and the page replaces the session with what is left to do.
+ */
+export const BackToDatasetButton = ({
+    dataset_id,
+    onNotSaved,
+}: {
+    dataset_id: string;
+    onNotSaved: (notSaved: NotSaved) => void;
+}) => {
     const { project_id } = useProjectId();
     const { state, send } = useRuntimeSession();
     const queryClient = useQueryClient();
@@ -23,20 +43,22 @@ export const BackToDatasetButton = ({ dataset_id }: { dataset_id: string }) => {
         if (inFlight.current || isRecording) return;
         inFlight.current = true;
         setIsFinishing(true);
-        const selectedDatasetId = state?.dataset?.dataset_id ?? dataset_id;
+        // The loaded dataset, which the side bar can swap; kept, as finishing unloads it.
+        const loaded = state?.dataset?.dataset_id ?? dataset_id;
         try {
-            if (state?.dataset != null) {
-                const ack = await send({ command: 'unload_dataset' });
-                if (!ack.ok) {
-                    toast.negative(
-                        ack.error?.message ?? 'Could not finish saving the recording. Please try again.',
-                        ERROR_TOAST
-                    );
-                    return;
-                }
+            const ack = state?.dataset != null ? await send({ command: 'unload_dataset' }) : null;
+            if (ack !== null && !ack.ok) {
+                // Only the backend's word that it was not saved is known loss; a closed connection or a timeout is not.
+                const known = ack.error?.error_code === 'recording_not_saved';
+                onNotSaved({ message: ack.error?.message ?? 'The connection was lost.', known, dataset_id: loaded });
+                return; // nothing more to finish
+            }
+            const warning = ack?.result?.warning;
+            if (typeof warning === 'string') {
+                toast.info(warning);
             }
             await queryClient.invalidateQueries({ queryKey: ['get', '/api/dataset/{dataset_id}/episodes'] });
-            navigate(paths.project.datasets.show({ project_id, dataset_id: selectedDatasetId }));
+            navigate(paths.project.datasets.show({ project_id, dataset_id: loaded }));
         } finally {
             inFlight.current = false;
             setIsFinishing(false);

@@ -32,7 +32,13 @@ rs.mock('../../../features/runtime-session/runtime-session-provider', () => ({
 // The footer and the workspace open their own sockets; neither matters here.
 rs.mock('../../../components/app-footer/app-footer', () => ({ AppFooter: () => null }));
 rs.mock('../../../features/runtime-session/workspace/session-workspace', () => ({
-    SessionWorkspace: () => <div>workspace</div>,
+    // The page hands Finish to the workspace, which shows it in its toolbar.
+    SessionWorkspace: ({ backButton }: { backButton?: React.ReactNode }) => (
+        <div>
+            workspace
+            {backButton}
+        </div>
+    ),
 }));
 
 const notSaved: SchemaAckMessage = {
@@ -53,7 +59,7 @@ const renderPage = async () => {
         route: '/projects/p/datasets/d/record',
         path: '/projects/:project_id/datasets/:dataset_id/record',
     });
-    return screen.findByText('Adding Episode');
+    return screen.findByRole('button', { name: 'Back to dataset' });
 };
 
 describe('Finishing a recording', () => {
@@ -124,8 +130,8 @@ describe('Finishing a recording', () => {
         fireEvent.click(await renderPage());
         await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
 
-        fireEvent.click(screen.getByText('Saving recording…'));
-        fireEvent.click(screen.getByText('Saving recording…'));
+        fireEvent.click(screen.getByRole('button', { name: 'Back to dataset' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Back to dataset' }));
         answer(notSaved);
 
         expect(await screen.findByRole('button', { name: 'Leave' })).toBeVisible();

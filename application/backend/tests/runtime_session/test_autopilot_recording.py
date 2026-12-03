@@ -354,7 +354,7 @@ async def test_manual_episode_commands_are_refused_while_it_runs(sim_session, ri
 
     for command in ("start_episode", "save_episode", "discard_episode"):
         ack = await _request(
-            session.bus, f'{{"command": "{command}", "request_id": "r", "task": "t"}}', session=session
+            session.bus, f'{{"command": "{command}", "request_id": "r", "task": "t"}}', session.check_command
         )
         assert not ack.ok and ack.error.error_code == "autopilot_recording", command
         assert ack.error.message == "Stop automatic recording first."

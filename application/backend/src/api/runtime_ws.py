@@ -10,6 +10,7 @@ and the store is sampled at ``hz`` into one binary observation per tick. See
 """
 
 import asyncio
+from collections.abc import Callable
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -163,11 +164,11 @@ async def _forward_commands(websocket: WebSocket, session: RuntimeSession) -> No
     """Put each command onto the bus, one at a time and in order, and ack it with the reply."""
     while True:
         raw = await websocket.receive_text()
-        ack = await _request(session.bus, raw, session=session)
+        ack = await _request(session.bus, raw, session.check_command)
         await websocket.send_json(ack.model_dump(mode="json"))
 
 
-async def _request(bus: Bus, raw: str, *, session: RuntimeSession | None = None) -> AckMessage:
+async def _request(bus: Bus, raw: str, check: Callable[[str], None]) -> AckMessage:
     try:
         header = _CommandHeader.model_validate_json(raw)
     except ValidationError as error:
@@ -179,14 +180,14 @@ async def _request(bus: Bus, raw: str, *, session: RuntimeSession | None = None)
         )
 
     try:
-        if session is not None:
-            # The session refuses manual episodes while autopilot recording runs.
-            session.check_command(header.command)
+        check(header.command)  # the session refuses manual episodes while autopilot recording runs
+    except RuntimeSessionCommandError as error:
+        return failed(error.message, error.error_code)
+
+    try:
         result: dict[str, Any] = await bus.request(
             command_key(header.command), raw, dict[str, Any], timeout=_COMMAND_TIMEOUT_S
         )
-    except RuntimeSessionCommandError as error:
-        return failed(error.message, error.error_code)
     except BusRequestError as error:
         # The handler's details (``parts`` for ``incompatible_parts``, say) go to the client as they are.
         return AckMessage(

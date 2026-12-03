@@ -21,7 +21,14 @@ rs.mock('../runtime-session-provider', () => ({
 beforeEach(() => {
     statuses = {};
     state = getMockedRuntimeSession({
-        model: { model_id: 'model-1', name: 'Cube policy', backend: 'onnx', device: 'cpu', tasks: [] },
+        model: {
+            model_id: 'model-1',
+            name: 'Cube policy',
+            backend: 'onnx',
+            device: 'cpu',
+            variant: 'original',
+            tasks: [],
+        },
         control: {
             type: 'model',
             task: 'Pick',

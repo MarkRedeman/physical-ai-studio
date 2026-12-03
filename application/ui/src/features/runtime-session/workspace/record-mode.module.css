@@ -18,11 +18,6 @@
     border-radius: var(--spectrum-global-dimension-size-100);
 }
 
-.notRecordable {
-    font-size: var(--spectrum-global-dimension-font-size-75);
-    color: var(--spectrum-global-color-gray-700);
-}
-
 .toolbarStatus {
     display: flex;
     align-items: center;
