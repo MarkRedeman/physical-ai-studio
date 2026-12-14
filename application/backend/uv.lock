@@ -2868,8 +2868,8 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.24" },
     { name = "onnxruntime" },
     { name = "opencv-python-headless" },
-    { name = "openvino", specifier = ">=2026.4.0" },
-    { name = "openvino-tokenizers", specifier = ">=2026.4.0.0" },
+    { name = "openvino", specifier = ">=2026.5.0" },
+    { name = "openvino-tokenizers", specifier = ">=2026.5.0.0" },
     { name = "physicalai-basler-plugin", marker = "python_full_version >= '3.12' and extra == 'basler'", editable = "../../../physicalai/plugins/cameras/physicalai-basler-plugin" },
     { name = "physicalai-basler-plugin", marker = "python_full_version >= '3.12' and extra == 'capture'", editable = "../../../physicalai/plugins/cameras/physicalai-basler-plugin" },
     { name = "physicalai-basler-plugin", marker = "python_full_version >= '3.12' and extra == 'plugin-basler'", editable = "../../../physicalai/plugins/cameras/physicalai-basler-plugin" },
@@ -2877,8 +2877,6 @@ requires-dist = [
     { name = "physicalai-ip-camera-plugin", marker = "python_full_version >= '3.12' and extra == 'ip'", editable = "../../../physicalai/plugins/cameras/physicalai-ip-camera-plugin" },
     { name = "physicalai-ip-camera-plugin", marker = "python_full_version >= '3.12' and extra == 'plugin-ip'", editable = "../../../physicalai/plugins/cameras/physicalai-ip-camera-plugin" },
     { name = "physicalai-mujoco-plugin", marker = "python_full_version >= '3.12' and extra == 'plugin-mujoco'", editable = "../../../physicalai/plugins/robots/physicalai-mujoco-plugin" },
-    { name = "physicalai-orbbec-plugin", marker = "python_full_version >= '3.12' and extra == 'orbbec'", editable = "../../../physicalai/plugins/cameras/physicalai-orbbec-plugin" },
-    { name = "physicalai-orbbec-plugin", marker = "python_full_version >= '3.12' and extra == 'plugin-orbbec'", editable = "../../../physicalai/plugins/cameras/physicalai-orbbec-plugin" },
     { name = "physicalai-realsense-plugin", marker = "python_full_version >= '3.12' and extra == 'capture'", editable = "../../../physicalai/plugins/cameras/physicalai-realsense-plugin" },
     { name = "physicalai-realsense-plugin", marker = "python_full_version >= '3.12' and extra == 'plugin-realsense'", editable = "../../../physicalai/plugins/cameras/physicalai-realsense-plugin" },
     { name = "physicalai-realsense-plugin", marker = "python_full_version >= '3.12' and extra == 'realsense'", editable = "../../../physicalai/plugins/cameras/physicalai-realsense-plugin" },
@@ -2893,10 +2891,6 @@ requires-dist = [
     { name = "physicalai-uvc-plugin", marker = "python_full_version >= '3.12' and extra == 'capture'", editable = "../../../physicalai/plugins/cameras/physicalai-uvc-plugin" },
     { name = "physicalai-uvc-plugin", marker = "python_full_version >= '3.12' and extra == 'plugin-uvc'", editable = "../../../physicalai/plugins/cameras/physicalai-uvc-plugin" },
     { name = "physicalai-uvc-plugin", marker = "python_full_version >= '3.12' and extra == 'uvc'", editable = "../../../physicalai/plugins/cameras/physicalai-uvc-plugin" },
-    { name = "physicalai-zed-plugin", marker = "python_full_version >= '3.12' and extra == 'plugin-zed'", editable = "../../../physicalai/plugins/cameras/physicalai-zed-plugin" },
-    { name = "physicalai-zed-plugin", marker = "python_full_version >= '3.12' and extra == 'zed'", editable = "../../../physicalai/plugins/cameras/physicalai-zed-plugin" },
-    { name = "physicalai-zed-uvc-plugin", marker = "python_full_version >= '3.12' and extra == 'plugin-zed-uvc'", editable = "../../../physicalai/plugins/cameras/physicalai-zed-uvc-plugin" },
-    { name = "physicalai-zed-uvc-plugin", marker = "python_full_version >= '3.12' and extra == 'zed-uvc'", editable = "../../../physicalai/plugins/cameras/physicalai-zed-uvc-plugin" },
     { name = "psutil", marker = "extra == 'observer-rerun'", specifier = ">=5.9" },
     { name = "pydantic", specifier = ">=2.5" },
     { name = "pytest", marker = "extra == 'tests'" },
@@ -2906,7 +2900,7 @@ requires-dist = [
     { name = "transformers", specifier = ">=5.22.0,<5.23.0" },
     { name = "typing-extensions", specifier = ">=4.5" },
 ]
-provides-extras = ["abb", "basler", "capture", "franka", "genicam", "ip", "notebooks", "observer-rerun", "orbbec", "plugin-basler", "plugin-ip", "plugin-mujoco", "plugin-orbbec", "plugin-realsense", "plugin-rebot-b601", "plugin-so101", "plugin-stararm", "plugin-trossen", "plugin-uvc", "plugin-zed", "plugin-zed-uvc", "realsense", "robots", "so101", "tests", "transport", "trossen", "ur", "uvc", "zed", "zed-uvc"]
+provides-extras = ["abb", "basler", "capture", "franka", "genicam", "ip", "notebooks", "observer-rerun", "plugin-basler", "plugin-ip", "plugin-mujoco", "plugin-realsense", "plugin-rebot-b601", "plugin-so101", "plugin-stararm", "plugin-trossen", "plugin-uvc", "realsense", "robots", "so101", "tests", "transport", "trossen", "ur", "uvc"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -2994,7 +2988,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", marker = "extra == 'tests'", specifier = ">=0.27" },
     { name = "loguru", specifier = ">=0.7" },
-    { name = "mjviser", specifier = ">=0.0.14,<0.1" },
+    { name = "mjviser", specifier = ">=0.0.14,<0.0.17" },
     { name = "mujoco", specifier = ">=3.6.0,<3.17" },
     { name = "mujoco-menagerie", specifier = "==2026.9.4" },
     { name = "numpy", specifier = ">=1.24" },
@@ -3083,7 +3077,7 @@ dependencies = [
     { name = "physicalai-so101-plugin" },
     { name = "physicalai-studio-plugin" },
     { name = "physicalai-train", extra = ["molmoact2", "nncf", "pi05", "rldx1", "smolvla", "xr0"] },
-    { name = "physicalai-trossen-plugin", marker = "sys_platform == 'darwin' or sys_platform == 'linux' or (extra == 'extra-17-physicalai-studio-cpu' and extra == 'extra-17-physicalai-studio-cuda') or (extra == 'extra-17-physicalai-studio-cpu' and extra == 'extra-17-physicalai-studio-xpu') or (extra == 'extra-17-physicalai-studio-cuda' and extra == 'extra-17-physicalai-studio-xpu')" },
+    { name = "physicalai-trossen-plugin", marker = "sys_platform == 'darwin' or sys_platform == 'linux'" },
     { name = "physicalai-uvc-plugin" },
     { name = "psutil" },
     { name = "pydantic" },
