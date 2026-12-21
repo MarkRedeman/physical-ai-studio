@@ -141,8 +141,28 @@ Each change credits the GitHub PR author. Grouped changes list the PR and author
 - Fixed scrolling on the Models page in Firefox. ([#1604] by [@maxxgx])
 - Removed the legacy storage relocation step that could block startup on existing installations. ([#1573] by [@MarkRedeman])
 
-## Compatibility and upgrade notes
+## Backward compatibility and migration
 
+This upgrade is **not a drop-in replacement for v0.3.0 clients or deployments**. Back up Studio’s database and data (found in `~/.local/share/physicalai`) before upgrading.
+
+### REST API changes
+
+The OpenAPI comparison against `app/v0.3.0` found **33 added and four removed documented operations**, counting the HTTP documentation stubs for WebSockets. Breaking changes are listed first.
+
+- **Breaking — datasets:** `environment_id` is no longer part of the dataset create/read schema or dataset-import finalization request. Use `GET` or `POST /api/dataset/{dataset_id}/recording-environments` to look up or assign a recording environment. ([#1348] by [@MarkRedeman])
+- **Breaking — remote trainers:** Requests use a nested `connection` object, for example `{"name":"Trainer","connection":{"connection_mode":"direct","url":"https://trainer.example.com"}}`. Move SSH fields into `connection` as well. Responses expose connection details there instead of in top-level SSH fields; top-level `url` can now be `null` for cloud targets. Handle `aws_batch` and `modal` in addition to `direct` and `ssh`. ([#1211] by [@mpryahin]; [#1466] by [@AlbertvanHouten])
+- **Breaking — training jobs:** Send an explicit `training_target` of `local` or `remote` to `POST /api/jobs:train`; don’t send saved job responses back as requests. Job consumers should handle `model_export` as a new job type and read structured `issues` from responses. Local retraining via `base_model_id` is disabled; existing models and exports remain available. ([#1491], [#1477] by [@MarkRedeman]; [#1211] by [@mpryahin]; [#1571] by [@AlbertvanHouten])
+- **Breaking — Hugging Face access checks:** Replace `GET /api/policies/{policy}/huggingface-access` with `GET /api/policies/{policy}/training-backend/{backend}/huggingface-access`. Pass `local` or the target’s connection mode and handle the new `unverified` status. ([#1522] by [@AlbertvanHouten])
+- **Breaking — runtime sessions:** The REST list and count routes (`GET /api/runtime/sessions` and `GET /api/runtime/sessions/count`) were removed; subscribe to `/api/runtime/sessions/ws` instead. Stop sessions by ID using `POST /api/runtime/sessions/{session_id}/stop`. The project runtime socket at `/api/projects/{project_id}/runtime/ws` keeps its URL but uses a new command and acknowledgement protocol and binary observation frames. See the [runtime session architecture](docs/explanation/runtime-session-architecture.md). ([#1312] by [@RHeckerIntel])
+- **Datasets:** `PATCH /api/dataset/{dataset_id}/episodes/{episode_index}` edits an episode’s task. The existing dataset `PUT` accepts `default_task` alongside the required `name`. ([#1413] by [@maxxgx]; [#1601] by [@MarkRedeman])
+- **Models:** `PATCH /api/models/{model_id}` renames a model. Model routes also accept export and optimization jobs and allow deleting an export or a specific variant without deleting the checkpoint. ([#1372], [#1477], [#1528], [#1534] by [@MarkRedeman])
+- **Training:** `GET /api/policies/available` and `/api/policies/backends` support target-specific discovery, and `GET /api/policies/{policy}/default-training-config` exposes defaults. The training request supports `max_steps`; set `max_epochs` to `null` for a step budget because a non-null epoch budget takes precedence. The job interrupt endpoint accepts `keep_checkpoints=true`; the API default is `false`, even though the UI checks **Keep model weights** by default. ([#1294], [#1533] by [@AlbertvanHouten]; [#1501], [#1577] by [@MarkRedeman])
+- **Cameras:** `/api/cameras/catalog` and its per-driver `schema`, `discover`, and `formats` routes expose driver capabilities. Generated clients should no longer treat camera payloads as a closed union: the schema now includes a dynamic driver and payload model. ([#1301] by [@maxxgx]; [#1603] by [@MarkRedeman])
+- **Simulation, providers, and system:** Added simulation lifecycle, logs, events, and project simulation-camera routes; AWS and Modal provider discovery and setup routes; and system info and video recording preset endpoints. ([#1301] by [@maxxgx]; [#1211] by [@mpryahin]; [#1466] by [@AlbertvanHouten]; [#1293], [#1306] by [@MarkRedeman])
+
+### Deployment and upgrade notes
+
+- **Database downgrade restriction:** Existing dataset assignments are migrated to recording-environment associations, and deleting an environment no longer deletes its datasets. Downgrading the database requires exactly one recording environment per dataset; restore a pre-upgrade backup if that condition no longer holds. ([#1348] by [@MarkRedeman])
 - **Studio now requires Python 3.13**, dropping Python 3.12 support. ([#1312] by [@RHeckerIntel])
 - **The v0.3.0 Runtime pairing is no longer sufficient.** This snapshot requires Physical AI Runtime `>=0.4.1.dev54,<0.5` and pins a development commit for source installs. Use the snapshot’s dependency configuration. ([#1397] by [@AlbertvanHouten]; [#1488] by [@alfieroddan]; shared Runtime dependency updates in [#1496] by [@n3puiol] and [#1557] by [@samet-akcay])
 - SO-101 and Trossen integrations are now provided through plugin packages. ([#1302] by [@MarkRedeman])
