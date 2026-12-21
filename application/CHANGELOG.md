@@ -1,8 +1,8 @@
 # Physical AI Studio — changes since v0.3.0
 
-**Unreleased · October 8–December 11, 2026**
+**Unreleased · October 8–December 21, 2026**
 
-Application-facing changes between `app/v0.3.0` and `origin/main` at `cd589f8e5` (December 11, 2026). Includes the Studio UI, backend, CLI, and deployment workflows, plus policy improvements available through Studio. Library-only APIs, training engines, and benchmark tooling are excluded.
+Application-facing changes between `app/v0.3.0` and `origin/main` at `df20e1be3` (December 21, 2026). Includes the Studio UI, backend, CLI, and deployment workflows, plus policy improvements available through Studio. Library-only APIs, training engines, and benchmark tooling are excluded.
 
 Each change credits the GitHub PR author. Grouped changes list the PR and author for each contribution; commit co-authors and reviewers are not listed.
 
@@ -14,6 +14,9 @@ Each change credits the GitHub PR author. Grouped changes list the PR and author
 - **Train on Modal.** Deploy an NVIDIA GPU trainer from Studio, choose a GPU per job, and monitor training and retrieve the resulting model from Studio. ([#1466], [#1522] by [@AlbertvanHouten])
 - **Optional AWS Batch training.** Submit cloud training jobs with live logs and metrics, cancellation, restart recovery, and automatic artifact downloads. Requires explicitly enabling AWS integration. ([#1211] by [@mpryahin])
 - **Hugging Face Hub transfers.** Inspect, import, and export datasets and models through the Studio CLI, with resumable transfers and dry-run support. ([#1385] by [@MarkRedeman])
+- **Train without a robot environment.** Create or import datasets without configuring hardware. Choose an environment when you start recording. ([#1348] by [@MarkRedeman])
+- **Track training in Weights & Biases.** Log local and remote runs and open them from Studio. ([#1547] by [@Daankrol])
+- **Real-time chunking for compatible models.** Run RTC-enabled exports in the inference workspace and include RTC settings in Runtime downloads. ([#1502] by [@maxxgx])
 - **Multi-task ACT.** Train one ACT policy on multiple tasks and select its task during inference. ([#1471] by [@Daankrol])
 
 ## New and improved workflows
@@ -32,6 +35,9 @@ Each change credits the GitHub PR author. Grouped changes list the PR and author
 - Added actionable calibration errors and corrected SO-101 joint visualization. ([#1366], [#1369] by [@MarkRedeman])
 - Control a connected robot using the joint sliders on its robot page. ([#1504] by [@RHeckerIntel])
 - Preserve the inference task and settings when switching between workspace modes. ([#1518] by [@maxxgx])
+- Run RTC-enabled exports with real-time chunking and adjustable execution horizon and guidance weight. Runtime config downloads use RTC for those exports too; other exports continue to offer synchronous and asynchronous execution. ([#1502] by [@maxxgx])
+- Show the environment reload control after a runtime failure, and reject swapped leader and follower roles before connecting to hardware. ([#1630], [#1629] by [@AlbertvanHouten])
+- Refresh device discovery before checking whether catalog robots are online. ([#1638] by [@soehrlein])
 - Offer detected NPUs for ACT inference with the OpenVINO export. ([#1552] by [@sanksalot])
 - Show actionable serial-port permission errors during robot identification and SO-101 setup. ([#1543] by [@MarkRedeman])
 - List the OpenArm plugin on the Plugins page, including single-arm and bimanual leader and follower types. ([#1597] by [@maxxgx])
@@ -51,6 +57,8 @@ Each change credits the GitHub PR author. Grouped changes list the PR and author
 - Added selection of the camera used for dataset thumbnails. ([#1336] by [@dwesolow])
 - Studio now remembers the last dataset used in each project. ([#1300] by [@dwesolow])
 - Added editing of a recorded episode’s task. ([#1413] by [@maxxgx])
+- Edit a dataset’s default task for future recordings without changing existing episode labels. ([#1601] by [@MarkRedeman])
+- Create or import datasets without an environment and choose one at recording time. Deleting an environment no longer deletes its datasets. Inference and Runtime export use an existing recording environment when it is unambiguous. ([#1348] by [@MarkRedeman])
 - Added a recording indicator and configurable video encoding presets. ([#1265] by [@dwesolow]; [#1306] by [@MarkRedeman])
 - Improved episode-list refresh after recording and prevented browsers from replaying stale cached dataset videos. ([#1337] by [@MarkRedeman]; [#1402] by [@AlbertvanHouten])
 - Improved recording finalization after failed or very short episodes. ([#1312] by [@RHeckerIntel])
@@ -63,7 +71,10 @@ Each change credits the GitHub PR author. Grouped changes list the PR and author
 - The training wizard now lists Studio-supported policies and export formats available on the selected training target. ([#1294] by [@AlbertvanHouten])
 - Added custom model names and model renaming. ([#1372] by [@MarkRedeman])
 - Automatically select the dataset when a project has only one. ([#1374] by [@MarkRedeman])
-- Reorganized training parameters and optional settings. ([#1465] by [@AlbertvanHouten])
+- Reorganized the training dialog and grouped schedule, performance, and fine-tuning controls. When image augmentation is enabled, the dialog lists the transforms and their ranges. ([#1465] by [@AlbertvanHouten]; [#1583], [#1634] by [@MarkRedeman])
+- Set a training budget in epochs or optimizer steps. The wizard estimates the equivalent epochs when possible, and step-limited runs validate at the final step even if it falls mid-epoch. ([#1577] by [@MarkRedeman])
+- Configure optional [Weights & Biases tracking](docs/06-training-policies.md#weights--biases-tracking) for local and remote training, and open the run from the job view. ([#1547] by [@Daankrol])
+- The trainer backend now supports distributed training across multiple Intel GPUs when the job requests multiple XPU device indices. ([#1646] by [@ugenc-intel])
 - Added validation action-error charts in dataset units, showing mean and per-joint errors alongside loss and learning rate. ([#1473] by [@Daankrol])
 - Improved metric charts with series controls, synchronized tooltips, and contextual help. ([#1473] by [@Daankrol]; [#1479] by [@MarkRedeman])
 - Show the epoch in metric tooltips and highlight the lowest validation loss. ([#1521], [#1524] by [@MarkRedeman])
@@ -71,7 +82,7 @@ Each change credits the GitHub PR author. Grouped changes list the PR and author
 - Post-training export now uses the best policy checkpoint rather than the last training state. ([#1339] by [@MarkRedeman])
 - Added `physicalai-studio models export` to export an existing model checkpoint. ([#1364] by [@MarkRedeman])
 - Add missing model formats from a saved checkpoint, optimize OpenVINO exports to INT8 while retaining the original, or remove an export without deleting the checkpoint or training history. ([#1477], [#1528], [#1534] by [@MarkRedeman])
-- When stopping training, keep the checkpoint, metrics, and selected exports by default, or discard the results. Stop also interrupts validation rather than waiting for it to finish. ([#1533] by [@AlbertvanHouten]; [#1588] by [@Daankrol])
+- When stopping training, keep the checkpoint, metrics, and selected exports by default, or discard the results. Stop also interrupts validation, and Studio shows **Stopping** while it saves the weights. ([#1533] by [@AlbertvanHouten]; [#1588] by [@Daankrol]; [#1566] by [@n3puiol])
 - Hid the Retrain action and disabled local retraining requests. Historical models and job data are retained. ([#1571] by [@AlbertvanHouten])
 - Serve per-policy training defaults through the API, including SmolVLA’s ordered camera slots, so the wizard uses the backend’s policy configuration. ([#1501], [#1574] by [@MarkRedeman])
 - Keep historical job payloads and existing exports readable even when their stored fields or policy IDs no longer match current training requests. ([#1491] by [@MarkRedeman])
@@ -118,6 +129,7 @@ Each change credits the GitHub PR author. Grouped changes list the PR and author
 - Cameras now reconnect when they stop delivering frames, and the UI warns when a feed freezes. ([#1400] by [@AlbertvanHouten])
 - Release a preview camera when its frames stop so the device is not held by a stale preview. ([#1489] by [@Daankrol])
 - Camera discovery no longer blocks the backend event loop. ([#1462] by [@AlbertvanHouten])
+- Camera setup forms and discovery now use the camera catalog and its driver schemas. ([#1487], [#1603] by [@MarkRedeman])
 - Fixed malformed UVC frame intervals. ([#1394] by [@Daankrol])
 - Reject invalid camera-format fingerprints. ([#1482] by [@samir-nasibli])
 - Preserve explicit RealSense depth requests. ([#1495] by [@MarkRedeman])
@@ -126,14 +138,15 @@ Each change credits the GitHub PR author. Grouped changes list the PR and author
 - Improved backend diagnostic logging. ([#1463] by [@AlbertvanHouten])
 - Save model worker logs to a file and show full tracebacks for inference failures. ([#1503] by [@maxxgx])
 - Set cache headers so browsers pick up new Studio frontend files after an upgrade. ([#1499] by [@maxxgx])
-- Removed the legacy storage relocation step that could block startup on existing installations. Database schema migrations are unchanged. ([#1573] by [@MarkRedeman])
+- Fixed scrolling on the Models page in Firefox. ([#1604] by [@maxxgx])
+- Removed the legacy storage relocation step that could block startup on existing installations. ([#1573] by [@MarkRedeman])
 
 ## Compatibility and upgrade notes
 
 - **Studio now requires Python 3.13**, dropping Python 3.12 support. ([#1312] by [@RHeckerIntel])
 - **The v0.3.0 Runtime pairing is no longer sufficient.** This snapshot requires Physical AI Runtime `>=0.4.1.dev54,<0.5` and pins a development commit for source installs. Use the snapshot’s dependency configuration. ([#1397] by [@AlbertvanHouten]; [#1488] by [@alfieroddan]; shared Runtime dependency updates in [#1496] by [@n3puiol] and [#1557] by [@samet-akcay])
 - SO-101 and Trossen integrations are now provided through plugin packages. ([#1302] by [@MarkRedeman])
-- The Studio plugin SDK requirement has moved to the 0.6.x series. ([#1446] by [@maxxgx])
+- The Studio plugin SDK requirement is now `>=0.6.1.dev0,<0.7`. Source installs pin the SDK and Runtime to the same commit for camera catalog support. ([#1446] by [@maxxgx]; [#1603] by [@MarkRedeman])
 - **Simulation is optional.** Install the MuJoCo plugin (0.6.1 or later in the 0.6.x series), for example via the Studio `mujoco` extra, to enable simulated robots. ([#1301], [#1446] by [@maxxgx]; [#1596] by [@MarkRedeman])
 - **AWS integration is disabled by default.** Set `AWS_ENABLED=true` on the backend host to enable it. For production AWS authentication, use a provisioned robot identity rather than host AWS profiles; see [Remote Training](docs/07-remote-training.md). ([#1211], [#1422] by [@mpryahin])
 - CUDA dependency configuration has moved from **CUDA 12.8 to CUDA 13.2**; Studio retains its `cuda` extra. Automatic SSH trainer setup requires NVIDIA driver branch 595 or newer and may require a driver upgrade and reboot. ([#1221] by [@sovrasov])
@@ -141,19 +154,21 @@ Each change credits the GitHub PR author. Grouped changes list the PR and author
 - Update remote trainers or cloud runners to use **Stop** with **Keep model weights**; older versions may continue training to completion. ([#1533] by [@AlbertvanHouten])
 - The temporary `physicalai-studio models fix-pi05-noise` command was removed before release. To update an older Pi0.5 OpenVINO export, export it again from its saved checkpoint with the newer exporter. ([#1393] by [@maxxgx]; [#1527] by [@sovrasov])
 - Hugging Face transfer commands operate on **local Studio storage**, not a remote Studio server. Run them with the same storage and settings configuration as the backend. ([#1385] by [@MarkRedeman])
+- **Weights & Biases credentials:** Studio stores the configured API key in plaintext in `settings.json`. On AWS Batch, it is also visible to users who can read the job record and may appear in CloudTrail logs. See the [tracking setup notes](docs/06-training-policies.md#weights--biases-tracking) before enabling it. ([#1547] by [@Daankrol])
 
 Studio’s package version at this snapshot still reads `0.3.0`; these notes describe unreleased changes, not the published v0.3.0 package.
 
 ## Security and maintenance
 
-- Updated npm dependencies and applied audit fixes. ([#1296], [#1492] by [@MarkRedeman]; [#1314], [#1426], [#1451], [#1530] by [@oep-renovate])
+- Updated npm dependencies and applied audit fixes. ([#1296], [#1492] by [@MarkRedeman]; [#1314], [#1426], [#1451], [#1530], [#1617], [#1622] by [@oep-renovate])
 - Updated Python dependencies for security fixes, including Pillow, Hydra, setuptools, certifi, fsspec, pyasn1, dnspython, and OpenTelemetry. ([#1429], [#1431], [#1432], [#1433], [#1434], [#1435], [#1440], [#1449] by [@oep-renovate])
 - Expanded simulation training-to-inference tests and added CI simulation summaries. ([#1310], [#1383] by [@AlbertvanHouten])
 - Fixed API issues found by Schemathesis. ([#1268] by [@ivanzati])
 - Improved container build caching and deduplicated trainer-image builds. ([#1346], [#1497], [#1498] by [@ivanzati])
+- Added source archives for daily container builds. ([#1624] by [@AlexanderBarabanov])
 - Updated the UI development and build toolchain to Node.js 26 and npm 12. ([#1539] by [@oep-renovate]; [#1568] by [@MarkRedeman])
 
-**[Full repository comparison: app/v0.3.0 → cd589f8e5](https://github.com/open-edge-platform/physical-ai-studio/compare/app/v0.3.0...cd589f8e5db39473f5316971292fa364804209af)** · [Changes since the previous changelog snapshot](https://github.com/open-edge-platform/physical-ai-studio/compare/54b0d16df50f25143079c5e268e192f81e7a925d...cd589f8e5db39473f5316971292fa364804209af). Both comparisons include library-only changes omitted here.
+**[Full repository comparison: app/v0.3.0 → df20e1be3](https://github.com/open-edge-platform/physical-ai-studio/compare/app/v0.3.0...df20e1be35f06a3ab6ca0fb32e296baac043bffe)** · [Changes since the previous changelog snapshot](https://github.com/open-edge-platform/physical-ai-studio/compare/cd589f8e5db39473f5316971292fa364804209af...df20e1be35f06a3ab6ca0fb32e296baac043bffe). Both comparisons include library-only changes omitted here.
 
 [#1211]: https://github.com/open-edge-platform/physical-ai-studio/pull/1211
 [#1221]: https://github.com/open-edge-platform/physical-ai-studio/pull/1221
@@ -185,6 +200,7 @@ Studio’s package version at this snapshot still reads `0.3.0`; these notes des
 [#1339]: https://github.com/open-edge-platform/physical-ai-studio/pull/1339
 [#1340]: https://github.com/open-edge-platform/physical-ai-studio/pull/1340
 [#1346]: https://github.com/open-edge-platform/physical-ai-studio/pull/1346
+[#1348]: https://github.com/open-edge-platform/physical-ai-studio/pull/1348
 [#1360]: https://github.com/open-edge-platform/physical-ai-studio/pull/1360
 [#1364]: https://github.com/open-edge-platform/physical-ai-studio/pull/1364
 [#1366]: https://github.com/open-edge-platform/physical-ai-studio/pull/1366
@@ -244,6 +260,7 @@ Studio’s package version at this snapshot still reads `0.3.0`; these notes des
 [#1477]: https://github.com/open-edge-platform/physical-ai-studio/pull/1477
 [#1479]: https://github.com/open-edge-platform/physical-ai-studio/pull/1479
 [#1482]: https://github.com/open-edge-platform/physical-ai-studio/pull/1482
+[#1487]: https://github.com/open-edge-platform/physical-ai-studio/pull/1487
 [#1488]: https://github.com/open-edge-platform/physical-ai-studio/pull/1488
 [#1489]: https://github.com/open-edge-platform/physical-ai-studio/pull/1489
 [#1490]: https://github.com/open-edge-platform/physical-ai-studio/pull/1490
@@ -256,6 +273,7 @@ Studio’s package version at this snapshot still reads `0.3.0`; these notes des
 [#1498]: https://github.com/open-edge-platform/physical-ai-studio/pull/1498
 [#1499]: https://github.com/open-edge-platform/physical-ai-studio/pull/1499
 [#1501]: https://github.com/open-edge-platform/physical-ai-studio/pull/1501
+[#1502]: https://github.com/open-edge-platform/physical-ai-studio/pull/1502
 [#1503]: https://github.com/open-edge-platform/physical-ai-studio/pull/1503
 [#1504]: https://github.com/open-edge-platform/physical-ai-studio/pull/1504
 [#1505]: https://github.com/open-edge-platform/physical-ai-studio/pull/1505
@@ -271,6 +289,7 @@ Studio’s package version at this snapshot still reads `0.3.0`; these notes des
 [#1539]: https://github.com/open-edge-platform/physical-ai-studio/pull/1539
 [#1540]: https://github.com/open-edge-platform/physical-ai-studio/pull/1540
 [#1543]: https://github.com/open-edge-platform/physical-ai-studio/pull/1543
+[#1547]: https://github.com/open-edge-platform/physical-ai-studio/pull/1547
 [#1551]: https://github.com/open-edge-platform/physical-ai-studio/pull/1551
 [#1552]: https://github.com/open-edge-platform/physical-ai-studio/pull/1552
 [#1557]: https://github.com/open-edge-platform/physical-ai-studio/pull/1557
@@ -278,16 +297,31 @@ Studio’s package version at this snapshot still reads `0.3.0`; these notes des
 [#1563]: https://github.com/open-edge-platform/physical-ai-studio/pull/1563
 [#1564]: https://github.com/open-edge-platform/physical-ai-studio/pull/1564
 [#1565]: https://github.com/open-edge-platform/physical-ai-studio/pull/1565
+[#1566]: https://github.com/open-edge-platform/physical-ai-studio/pull/1566
 [#1568]: https://github.com/open-edge-platform/physical-ai-studio/pull/1568
 [#1569]: https://github.com/open-edge-platform/physical-ai-studio/pull/1569
 [#1571]: https://github.com/open-edge-platform/physical-ai-studio/pull/1571
 [#1573]: https://github.com/open-edge-platform/physical-ai-studio/pull/1573
 [#1574]: https://github.com/open-edge-platform/physical-ai-studio/pull/1574
+[#1577]: https://github.com/open-edge-platform/physical-ai-studio/pull/1577
+[#1583]: https://github.com/open-edge-platform/physical-ai-studio/pull/1583
 [#1588]: https://github.com/open-edge-platform/physical-ai-studio/pull/1588
 [#1596]: https://github.com/open-edge-platform/physical-ai-studio/pull/1596
 [#1597]: https://github.com/open-edge-platform/physical-ai-studio/pull/1597
+[#1601]: https://github.com/open-edge-platform/physical-ai-studio/pull/1601
+[#1603]: https://github.com/open-edge-platform/physical-ai-studio/pull/1603
+[#1604]: https://github.com/open-edge-platform/physical-ai-studio/pull/1604
+[#1617]: https://github.com/open-edge-platform/physical-ai-studio/pull/1617
+[#1622]: https://github.com/open-edge-platform/physical-ai-studio/pull/1622
+[#1624]: https://github.com/open-edge-platform/physical-ai-studio/pull/1624
+[#1629]: https://github.com/open-edge-platform/physical-ai-studio/pull/1629
+[#1630]: https://github.com/open-edge-platform/physical-ai-studio/pull/1630
+[#1634]: https://github.com/open-edge-platform/physical-ai-studio/pull/1634
+[#1638]: https://github.com/open-edge-platform/physical-ai-studio/pull/1638
+[#1646]: https://github.com/open-edge-platform/physical-ai-studio/pull/1646
 
 [@AlbertvanHouten]: https://github.com/AlbertvanHouten
+[@AlexanderBarabanov]: https://github.com/AlexanderBarabanov
 [@alfieroddan]: https://github.com/alfieroddan
 [@Daankrol]: https://github.com/Daankrol
 [@daniil-lyakhov]: https://github.com/daniil-lyakhov
@@ -306,4 +340,6 @@ Studio’s package version at this snapshot still reads `0.3.0`; these notes des
 [@samet-akcay]: https://github.com/samet-akcay
 [@samir-nasibli]: https://github.com/samir-nasibli
 [@sanksalot]: https://github.com/sanksalot
+[@soehrlein]: https://github.com/soehrlein
 [@sovrasov]: https://github.com/sovrasov
+[@ugenc-intel]: https://github.com/ugenc-intel
