@@ -3,11 +3,44 @@
 
 """Export backends enumeration and parameters."""
 
-from dataclasses import dataclass, field
-from enum import StrEnum
-from typing import Literal
+from __future__ import annotations
 
-from physicalai.inference.manifest import ObservationHistorySpec
+from enum import StrEnum
+from importlib import import_module
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from ._parameters import (
+        ExecuTorchExportParameters,
+        ExportParameters,
+        ONNXExportParameters,
+        OpenVINOExportParameters,
+        TorchExportParameters,
+    )
+
+_PARAMETER_TYPES = {
+    "ExecuTorchExportParameters",
+    "ExportParameters",
+    "ONNXExportParameters",
+    "OpenVINOExportParameters",
+    "TorchExportParameters",
+}
+
+
+def __getattr__(name: str) -> Any:  # noqa: ANN401 - module exports distinct parameter types
+    """Resolve export parameters separately from lightweight format metadata.
+
+    Returns:
+        The requested export parameter class.
+
+    Raises:
+        AttributeError: If no export parameter class has this name.
+    """
+    if name in _PARAMETER_TYPES:
+        return getattr(import_module("._parameters", __package__), name)
+    msg = f"module {__name__!r} has no attribute {name!r}"
+    raise AttributeError(msg)
+
 
 #: Supported ExecuTorch delegate backends.
 ExecuTorchDelegate = Literal["portable", "xnnpack", "openvino"]
@@ -33,13 +66,14 @@ class ExportBackend(StrEnum):
         return extensions[self.value]
 
     @property
-    def parameter_class(self) -> type["ExportParameters"]:
+    def parameter_class(self) -> type[ExportParameters]:
         """The class of export parameters for this backend."""
+        parameters = import_module("._parameters", __package__)
         parameter_classes = {
-            "onnx": ONNXExportParameters,
-            "openvino": OpenVINOExportParameters,
-            "torch": TorchExportParameters,
-            "executorch": ExecuTorchExportParameters,
+            "onnx": parameters.ONNXExportParameters,
+            "openvino": parameters.OpenVINOExportParameters,
+            "torch": parameters.TorchExportParameters,
+            "executorch": parameters.ExecuTorchExportParameters,
         }
         return parameter_classes[self.value]
 
@@ -65,58 +99,6 @@ def get_policy_export_backends(policy: str) -> list[ExportBackend]:
         "smolvla": [torch, openvino, executorch],
         "xr0": [torch, openvino],
     }.get(policy, [])
-
-
-@dataclass
-class ExportParameters:
-    """Parameters for exporting a model."""
-
-    exporter_kwargs: dict = field(default_factory=dict)
-    preprocessors_specs: list = field(default_factory=list)
-    postprocessors_specs: list = field(default_factory=list)
-    callbacks_specs: list = field(default_factory=list)
-    observation_history: ObservationHistorySpec | None = None
-
-
-@dataclass
-class ONNXExportParameters(ExportParameters):
-    """Parameters specific to ONNX export."""
-
-    export_tokenizer: bool = False
-
-
-@dataclass
-class OpenVINOExportParameters(ExportParameters):
-    """Parameters specific to OpenVINO export."""
-
-    export_tokenizer: bool = False
-    tokenizer_truncation: bool = False
-    inputs: list[str] = field(default_factory=list)
-    outputs: list[str] = field(default_factory=lambda: ["action"])
-    compress_to_fp16: bool = False
-    via_onnx: bool = False
-
-
-@dataclass
-class TorchExportParameters(ExportParameters):
-    """Parameters specific to torch export."""
-
-    input_names: list[str] = field(default_factory=lambda: ["observation"])
-    output_names: list[str] = field(default_factory=lambda: ["action"])
-
-
-@dataclass
-class ExecuTorchExportParameters(ExportParameters):
-    """Parameters specific to ExecuTorch export.
-
-    Attributes:
-        delegate: The delegate backend to use for ExecuTorch export.
-            Supported values: ``"portable"`` (default), ``"xnnpack"``, ``"openvino"``.
-        output_names: Names for model outputs stored in the manifest for inference.
-    """
-
-    delegate: ExecuTorchDelegate = "portable"
-    output_names: list[str] = field(default_factory=lambda: ["action"])
 
 
 __all__ = [

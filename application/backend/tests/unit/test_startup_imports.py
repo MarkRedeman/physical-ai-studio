@@ -44,6 +44,7 @@ def test_studio_starts_without_importing_ml_frameworks(tmp_path: Path) -> None:
         heavy = {
             "torch", "torchvision", "torchcodec", "torchao", "triton", "lerobot",
             "diffusers", "transformers", "datasets", "lightning", "openvino", "openvino_tokenizers",
+            "cv2", "pandas", "pyarrow", "boto3", "sigstore",
         }
         loaded = heavy.intersection(sys.modules)
         assert not loaded, sorted(loaded)
