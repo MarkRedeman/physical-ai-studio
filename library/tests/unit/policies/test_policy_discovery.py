@@ -42,6 +42,7 @@ import sys
 import physicalai.policies as policies
 assert 'cosmos3' in policies.list_physicalai_policies()
 assert 'physicalai.policies.cosmos3' not in sys.modules
+assert 'torch' not in sys.modules
 from physicalai.policies import ACT, ACTConfig, ACTModel
 from physicalai.policies.act.policy import ACT as DirectACT
 assert ACT is DirectACT

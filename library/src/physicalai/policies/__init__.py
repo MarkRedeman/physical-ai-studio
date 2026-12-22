@@ -10,13 +10,12 @@ from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import lerobot
-from .base import Policy
-from .lerobot import get_lerobot_policy
-
 if TYPE_CHECKING:
+    from . import lerobot
     from .act import ACT, ACTConfig, ACTModel  # noqa: F401
+    from .base import Policy
     from .cosmos3 import Cosmos3, Cosmos3Config, Cosmos3Model  # noqa: F401
+    from .lerobot import get_lerobot_policy
     from .molmoact2 import MolmoAct2, MolmoAct2Config, MolmoAct2Model  # noqa: F401
     from .patch_policy import PatchPolicy, PatchPolicyConfig, PatchPolicyModel  # noqa: F401
     from .pi05 import Pi05, Pi05Config, Pi05Model  # noqa: F401
@@ -68,6 +67,12 @@ def __getattr__(name: str) -> Any:  # noqa: ANN401
     Raises:
         AttributeError: If the export is unknown.
     """
+    if name == "lerobot":
+        return import_module(".lerobot", __name__)
+    if name == "get_lerobot_policy":
+        return import_module(".lerobot", __name__).get_lerobot_policy
+    if name == "Policy":
+        return import_module(".base", __name__).Policy
     if name not in _LAZY_EXPORTS:
         msg = f"module {__name__!r} has no attribute {name!r}"
         raise AttributeError(msg)
@@ -149,7 +154,7 @@ def get_policy(policy_name: str, *, source: str = "physicalai", **kwargs) -> Pol
         return get_physicalai_policy_class(policy_name)(**kwargs)
 
     if source == "lerobot":
-        return get_lerobot_policy(policy_name, **kwargs)
+        return import_module(".lerobot", __name__).get_lerobot_policy(policy_name, **kwargs)
 
     msg = f"Unknown source: {source}. Supported sources: physicalai, lerobot"
     raise ValueError(msg)

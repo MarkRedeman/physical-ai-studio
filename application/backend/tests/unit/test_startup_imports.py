@@ -23,6 +23,7 @@ def test_studio_starts_without_importing_ml_frameworks() -> None:
         client = TestClient(app)
         for path in (
             "/api/health", "/api/system/info", "/api/openapi.json", "/api/policies/available", "/api/policies/backends",
+            "/api/policies/act/training-backend/local/huggingface-access",
         ):
             assert client.get(path).status_code == 200
         with patch("internal_datasets.lerobot.video_encoding_settings._encode_probe", return_value=True):

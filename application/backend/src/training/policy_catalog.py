@@ -190,9 +190,12 @@ def policy_catalog(classes: dict[str, tuple[type, list[str]]]) -> PolicyCatalog:
 def installed_policy_catalog() -> PolicyCatalog:
     """Describe local Studio policies using their declared formats and installed extras."""
     from physicalai.export.backends import get_policy_export_backends
+    from physicalai.policies import list_physicalai_policies
 
     backends: dict[str, list[str]] = {}
-    for name in sorted(_STUDIO_POLICIES):
+    for name in list_physicalai_policies():
+        if name not in _STUDIO_POLICIES:
+            continue
         formats = get_policy_export_backends(name)
         if not formats:
             continue
