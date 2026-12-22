@@ -36,7 +36,7 @@ dependencies = [
   "physicalai-studio-plugin>=0.6.1.dev0,<0.7",
   "physicalai-so101-plugin~=0.3.0",
   'physicalai-trossen-plugin~=0.3.0; sys_platform == "darwin" or sys_platform == "linux"',
-  "asyncssh~=2.24",
+  "asyncssh~=2.25",
   "sigstore>=4.0,<5",
   "boto3[crt]>=1.42",
   "modal[api-proxy-support]>=1.6.3,<2",
@@ -195,8 +195,9 @@ exclude-newer = "7 days"
 # FIXME: lightning: disable cutoff so the CVE-2026-58659 fix (2.6.6) resolves despite being <7 days old
 # FIXME: openvino*: disable cutoff so 2026.5.0 resolves despite being <7 days old
 # FIXME: pynokhwa: disable cutoff so 0.1.4 required by physicalai resolves despite being <7 days old
+# Allow AsyncSSH 2.25, which fixes the DSA import warnings with cryptography 51.
 # Allow the explicitly selected Physical AI release before the default cutoff.
-exclude-newer-package = {physicalai = false, pyrealsense2 = "1 days", markupsafe = false, physicalai-rebot-b601-plugin = false, physicalai-trossen-plugin = false, physicalai-so101-plugin = false, physicalai-stararm-plugin = false, physicalai-bimanual-so101-plugin = false, physicalai-lerobot-plugin = false, physicalai-studio-plugin = false, physicalai-mujoco-plugin = false, physicalai-openarm-plugin = false, lightning = false, openvino = false, openvino-tokenizers = false, pynokhwa = false, executorch = false}
+exclude-newer-package = {asyncssh = false, physicalai = false, pyrealsense2 = "1 days", markupsafe = false, physicalai-rebot-b601-plugin = false, physicalai-trossen-plugin = false, physicalai-so101-plugin = false, physicalai-stararm-plugin = false, physicalai-bimanual-so101-plugin = false, physicalai-lerobot-plugin = false, physicalai-studio-plugin = false, physicalai-mujoco-plugin = false, physicalai-openarm-plugin = false, lightning = false, openvino = false, openvino-tokenizers = false, pynokhwa = false, executorch = false}
 # The pytorch-xpu index is non-explicit (explicit = false) because
 # transitive deps like triton-xpu only exist on the XPU index.
 # unsafe-best-match is required because PyTorch indexes can host stale

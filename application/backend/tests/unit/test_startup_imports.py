@@ -6,9 +6,14 @@ from textwrap import dedent
 
 
 def test_studio_starts_without_importing_ml_frameworks(tmp_path: Path) -> None:
-    script = dedent("""
+    script = dedent(r"""
         import sys
+        import warnings
         from unittest.mock import patch
+
+        from cryptography.utils import CryptographyDeprecationWarning
+
+        warnings.filterwarnings("error", category=CryptographyDeprecationWarning, module=r"asyncssh\.crypto\.")
 
         from cli import cli
         from cli.database import _run_migrations
