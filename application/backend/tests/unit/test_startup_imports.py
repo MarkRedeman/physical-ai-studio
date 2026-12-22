@@ -7,6 +7,7 @@ from textwrap import dedent
 def test_studio_starts_without_importing_ml_frameworks() -> None:
     script = dedent("""
         import sys
+        from unittest.mock import patch
 
         from cli import cli
         from db.migration import MigrationManager
@@ -24,6 +25,8 @@ def test_studio_starts_without_importing_ml_frameworks() -> None:
             "/api/health", "/api/system/info", "/api/openapi.json", "/api/policies/available", "/api/policies/backends",
         ):
             assert client.get(path).status_code == 200
+        with patch("internal_datasets.lerobot.video_encoding_settings._encode_probe", return_value=True):
+            assert client.get("/api/system/video-recording-presets").status_code == 200
 
         heavy = {
             "torch", "torchvision", "torchcodec", "torchao", "triton", "lerobot",

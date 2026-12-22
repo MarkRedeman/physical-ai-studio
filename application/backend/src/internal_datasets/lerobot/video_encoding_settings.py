@@ -1,14 +1,17 @@
+from __future__ import annotations
+
 import logging
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from fractions import Fraction
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from lerobot.configs import RGBEncoderConfig
-from lerobot.configs.video import VIDEO_CODECS_ALIASES, DepthEncoderConfig
 from pydantic import BaseModel, Field
+
+if TYPE_CHECKING:
+    from .video_encoders import StudioRGBEncoderConfig
 
 _HW_CODEC_PIX_FMTS = dict.fromkeys(
     (
@@ -85,86 +88,6 @@ def _encode_probe(vcodec: str, pix_fmt: str, options: dict[str, str]) -> bool:
         probe_path.unlink(missing_ok=True)
 
 
-class StudioRGBEncoderConfig(RGBEncoderConfig):
-    """RGB encoder config with Studio's real encode-probe resolution.
-
-    ``lerobot`` ships no type information, so the inherited dataclass fields
-    are re-declared here to keep ``mypy`` able to resolve their types.
-    """
-
-    vcodec: str = "libsvtav1"
-    pix_fmt: str = "yuv420p"
-    g: int | None = 2
-    crf: int | float | None = 30
-    preset: int | str | None = None
-    fast_decode: int = 0
-    video_backend: str = "pyav"
-    extra_options: dict[str, Any] = field(default_factory=dict)
-
-    def resolve_vcodec(self) -> None:
-        self.vcodec = VIDEO_CODECS_ALIASES.get(self.vcodec, self.vcodec)
-        if self.vcodec != "auto":
-            if _is_vcodec_usable(self.vcodec):
-                self._apply_default_pix_fmt()
-                return
-            raise RuntimeError(f"Video codec '{self.vcodec}' is unavailable for encoding")
-        for candidate in vcodec_candidates():
-            if _candidate_is_viable(candidate):
-                if candidate != self.vcodec:
-                    self._reset_codec_specific_options(candidate)
-                self.vcodec = candidate
-                self._apply_default_pix_fmt()
-                logging.info("Auto-selected vcodec '%s'", candidate)
-                return
-        raise RuntimeError("No usable video encoder found for video recording")
-
-    def _reset_codec_specific_options(self, fallback_vcodec: str) -> None:
-        """Discard options tied to an unavailable requested encoder.
-
-        Hardware encoders commonly need ``nv12`` and accept string presets such
-        as ``veryfast``.  Those values are not necessarily valid for a software
-        fallback (for example, libsvtav1 requires yuv420p and a numeric preset).
-        Keep codec-independent GOP and quality settings, but allow LeRobot's
-        defaults to select a compatible pixel format and preset.
-        """
-        logging.warning(
-            "Falling back from vcodec '%s' to '%s'; resetting pixel format, preset, and extra codec options",
-            self.vcodec,
-            fallback_vcodec,
-        )
-        self.pix_fmt = "yuv420p"
-        self.preset = None
-        self.extra_options = {}
-
-    def _apply_default_pix_fmt(self) -> None:
-        if self.pix_fmt == "yuv420p":
-            self.pix_fmt = _HW_CODEC_PIX_FMTS.get(self.vcodec, self.pix_fmt)
-
-    def get_codec_options(self, encoder_threads: int | None = None, as_strings: bool = False) -> dict[str, Any]:
-        options = super().get_codec_options(encoder_threads, as_strings)
-        if "preset" in options:
-            preset = _normalise_preset(self.vcodec, options["preset"])
-            # PyAV validates numeric AVOptions as numbers, but its encoder API
-            # requires every option value to be a string.
-            options["preset"] = str(preset) if as_strings else preset
-        if self.vcodec.endswith("_qsv") and "crf" in options:
-            options["global_quality"] = options.pop("crf")
-        elif self.vcodec.endswith("_vaapi") and "crf" in options:
-            options["qp"] = options.pop("crf")
-        return options
-
-
-def _candidate_is_viable(vcodec: str) -> bool:
-    if not _is_vcodec_usable(vcodec):
-        return False
-    try:
-        StudioRGBEncoderConfig(vcodec=vcodec)
-        return True
-    except Exception as exc:
-        logging.warning("Skipping vcodec '%s': %s", vcodec, exc)
-        return False
-
-
 @cache
 def _numeric_preset_choices(vcodec: str) -> dict[str, int | float]:
     """Return named preset values for encoders whose AVOption is numeric."""
@@ -192,26 +115,6 @@ def _normalise_preset(vcodec: str, preset: Any) -> Any:
     return _numeric_preset_choices(vcodec).get(preset, preset)
 
 
-class _UnsupportedDepthEncoderConfig(DepthEncoderConfig):
-    """Keep RGB-only writers independent of LeRobot's unused depth defaults.
-
-    LeRobot 0.6 eagerly constructs and validates a HEVC/gray12le depth encoder
-    in both DatasetWriter and StreamingVideoEncoder, even for RGB-only data.
-    Studio's LGPL FFmpeg build cannot supply that encoder. Pass an explicit
-    placeholder instead, without probing a codec that we never use.
-
-    Replace this placeholder with a validated depth configuration when Studio
-    adds depth recording; do not silently encode depth with the RGB settings.
-    """
-
-    def __post_init__(self) -> None:
-        # Skip the inherited codec resolution and validation, not RGB validation.
-        pass
-
-    def get_codec_options(self, encoder_threads: int | None = None, as_strings: bool = False) -> dict[str, Any]:
-        raise NotImplementedError("Depth video recording is not supported by Studio")
-
-
 class VideoEncodingSettings(BaseModel):
     streaming_encoding: bool = True
     vcodec: str = "auto"
@@ -224,6 +127,8 @@ class VideoEncodingSettings(BaseModel):
     encoder_queue_maxsize: int = 60
 
     def to_lerobot_write_kwargs(self) -> dict[str, Any]:
+        from .video_encoders import _UnsupportedDepthEncoderConfig
+
         return {
             "streaming_encoding": self.streaming_encoding,
             "encoder_threads": self.encoder_threads,
@@ -233,6 +138,8 @@ class VideoEncodingSettings(BaseModel):
         }
 
     def _build_rgb_encoder_config(self) -> StudioRGBEncoderConfig:
+        from .video_encoders import StudioRGBEncoderConfig
+
         params: dict[str, Any] = {"vcodec": self.vcodec}
         for name in ("pix_fmt", "g", "crf", "preset"):
             value = getattr(self, name)
@@ -251,6 +158,22 @@ class VideoEncodingPreset:
     name: str
     description: str
     settings: VideoEncodingSettings
+    quality_option: str = "crf"
+    extra_probe_options: tuple[tuple[str, str], ...] = ()
+
+    def probe_options(self) -> dict[str, str]:
+        """Return the writer's FFmpeg options without loading the LeRobot adapter."""
+        settings = self.settings
+        quality = settings.crf
+        if quality is not None and self.quality_option == "q:v":
+            quality = max(1, min(100, 100 - quality * 2))
+        options = {
+            "g": settings.g,
+            self.quality_option: quality,
+            "preset": _normalise_preset(settings.vcodec, settings.preset),
+            **dict(self.extra_probe_options),
+        }
+        return {key: str(value) for key, value in options.items() if value is not None}
 
 
 _VIDEO_ENCODING_PRESETS = (
@@ -259,24 +182,29 @@ _VIDEO_ENCODING_PRESETS = (
         name="Intel GPU QSV",
         description="Hardware H.264 encoding using Intel Quick Sync Video.",
         settings=VideoEncodingSettings(vcodec="h264_qsv", pix_fmt="nv12", crf=23, preset="veryfast"),
+        quality_option="global_quality",
     ),
     VideoEncodingPreset(
         id="nvidia-nvenc-h264",
         name="NVIDIA GPU NVENC",
         description="Hardware H.264 encoding using NVIDIA NVENC.",
         settings=VideoEncodingSettings(vcodec="h264_nvenc", pix_fmt="nv12", crf=23, preset="p5"),
+        quality_option="qp",
+        extra_probe_options=(("rc", "0"),),
     ),
     VideoEncodingPreset(
         id="apple-videotoolbox-h264",
         name="Apple VideoToolbox H.264",
         description="Hardware H.264 encoding using Apple VideoToolbox.",
         settings=VideoEncodingSettings(vcodec="h264_videotoolbox", crf=23),
+        quality_option="q:v",
     ),
     VideoEncodingPreset(
         id="apple-videotoolbox-hevc",
         name="Apple VideoToolbox HEVC",
         description="Hardware HEVC encoding using Apple VideoToolbox.",
         settings=VideoEncodingSettings(vcodec="hevc_videotoolbox", crf=28),
+        quality_option="q:v",
     ),
     VideoEncodingPreset(
         id="cpu-h264",
@@ -288,7 +216,8 @@ _VIDEO_ENCODING_PRESETS = (
         id="cpu-av1",
         name="CPU AV1",
         description="Software AV1 encoding with efficient compression.",
-        settings=VideoEncodingSettings(vcodec="libsvtav1", crf=30),
+        settings=VideoEncodingSettings(vcodec="libsvtav1", crf=30, preset=12),
+        extra_probe_options=(("svtav1-params", "fast-decode=0"),),
     ),
 )
 
@@ -306,8 +235,9 @@ def get_video_encoding_preset(preset_id: str) -> VideoEncodingPreset | None:
 def video_encoding_preset_is_usable(preset: VideoEncodingPreset) -> bool:
     """Return whether a preset's requested encoder and options work here."""
     try:
-        config = preset.settings._build_rgb_encoder_config()
-        return _encode_probe(config.vcodec, config.pix_fmt, config.get_codec_options(as_strings=True))
+        settings = preset.settings
+        pix_fmt = settings.pix_fmt or _HW_CODEC_PIX_FMTS.get(settings.vcodec, "yuv420p")
+        return _is_vcodec_usable(settings.vcodec) and _encode_probe(settings.vcodec, pix_fmt, preset.probe_options())
     except Exception as exc:
         logging.warning("Video recording preset '%s' is unavailable: %s", preset.id, exc)
         return False

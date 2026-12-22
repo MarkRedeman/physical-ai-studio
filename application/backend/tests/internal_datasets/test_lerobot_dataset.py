@@ -12,8 +12,9 @@ from lerobot.datasets import pyav_utils
 from internal_datasets.access_mode import DatasetAccessMode
 from internal_datasets.lerobot import video_encoding_settings
 from internal_datasets.lerobot.lerobot_dataset import InternalLeRobotDataset
+from internal_datasets.lerobot.video_encoders import StudioRGBEncoderConfig, _UnsupportedDepthEncoderConfig
 from internal_datasets.lerobot.video_encoding_settings import (
-    StudioRGBEncoderConfig,
+    VideoEncodingPreset,
     VideoEncodingSettings,
     video_encoding_presets,
 )
@@ -76,7 +77,7 @@ def test_unused_depth_encoder_does_not_resolve_or_validate_a_codec() -> None:
         patch.object(DepthEncoderConfig, "resolve_vcodec", side_effect=AssertionError("Unused depth codec resolved")),
         patch.object(DepthEncoderConfig, "validate", side_effect=AssertionError("Unused depth codec validated")),
     ):
-        encoder = video_encoding_settings._UnsupportedDepthEncoderConfig()
+        encoder = _UnsupportedDepthEncoderConfig()
 
     with pytest.raises(NotImplementedError, match="Depth video recording is not supported"):
         encoder.get_codec_options()
@@ -157,7 +158,7 @@ def test_create_uses_rgb_encoder_and_not_vcodec(tmp_path: Path) -> None:
     assert isinstance(kwargs["rgb_encoder"], RGBEncoderConfig)
     assert kwargs["rgb_encoder"].vcodec == "h264"
     assert kwargs["rgb_encoder"].g == 2
-    assert isinstance(kwargs["depth_encoder"], video_encoding_settings._UnsupportedDepthEncoderConfig)
+    assert isinstance(kwargs["depth_encoder"], _UnsupportedDepthEncoderConfig)
     assert kwargs["streaming_encoding"] is True
     assert kwargs["encoder_threads"] == 2
     assert kwargs["encoder_queue_maxsize"] == 60
@@ -219,11 +220,22 @@ def test_resume_dataset_uses_write_kwargs_and_not_vcodec(tmp_path: Path) -> None
     assert isinstance(kwargs["rgb_encoder"], RGBEncoderConfig)
     assert kwargs["rgb_encoder"].vcodec == "h264"
     assert kwargs["rgb_encoder"].g == 2
-    assert isinstance(kwargs["depth_encoder"], video_encoding_settings._UnsupportedDepthEncoderConfig)
+    assert isinstance(kwargs["depth_encoder"], _UnsupportedDepthEncoderConfig)
     assert kwargs["streaming_encoding"] is True
     assert kwargs["encoder_threads"] == 2
     assert kwargs["encoder_queue_maxsize"] == 60
     assert "vcodec" not in kwargs
+
+
+@pytest.mark.parametrize("preset", video_encoding_presets(), ids=lambda preset: preset.id)
+def test_preset_probe_options_match_the_recording_writer(preset: VideoEncodingPreset) -> None:
+    with (
+        patch.object(video_encoding_settings, "_is_vcodec_usable", return_value=True),
+        patch.object(StudioRGBEncoderConfig, "validate"),
+    ):
+        encoder = preset.settings._build_rgb_encoder_config()
+
+    assert preset.probe_options() == encoder.get_codec_options(as_strings=True)
 
 
 def test_resume_dataset_raises_in_read_only_mode(tmp_path: Path) -> None:
