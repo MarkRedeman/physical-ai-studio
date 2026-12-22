@@ -20,7 +20,9 @@ def test_studio_starts_without_importing_ml_frameworks() -> None:
         get_camera_catalog_registry()
         app.state.health_service = HealthService()
         client = TestClient(app)
-        for path in ("/api/health", "/api/system/info", "/api/openapi.json"):
+        for path in (
+            "/api/health", "/api/system/info", "/api/openapi.json", "/api/policies/available", "/api/policies/backends",
+        ):
             assert client.get(path).status_code == 200
 
         heavy = {

@@ -23,6 +23,7 @@ from physicalai.export.backends import (
     ONNXExportParameters,
     OpenVINOExportParameters,
     TorchExportParameters,
+    get_policy_export_backends,
 )
 from physicalai.export.mixin_policy import ExportablePolicyMixin, ExportBackend
 from physicalai.gyms import Gym
@@ -632,12 +633,7 @@ class ACT(ExportablePolicyMixin, Policy):
         Returns:
             list[str | ExportBackend]: A list of supported export backends.
         """
-        return [
-            ExportBackend.TORCH,
-            ExportBackend.OPENVINO,
-            ExportBackend.ONNX,
-            ExportBackend.EXECUTORCH,
-        ]
+        return list(get_policy_export_backends("act"))
 
     @property
     def inputs_schema(self) -> list[InferenceFeature] | None:

@@ -24,7 +24,12 @@ from physicalai.data.observation import (
     NormalizationValue,
 )
 from physicalai.export import ExportablePolicyMixin, ExportBackend
-from physicalai.export.backends import ExportParameters, OpenVINOExportParameters, TorchExportParameters
+from physicalai.export.backends import (
+    ExportParameters,
+    OpenVINOExportParameters,
+    TorchExportParameters,
+    get_policy_export_backends,
+)
 from physicalai.policies.utils.features import get_feature_by_type
 
 from .constants import SO101_JOINT_OFFSETS, SO101_JOINT_SIGNS
@@ -340,4 +345,4 @@ class MolmoAct2ExportMixin(ExportablePolicyMixin):
     @override
     def get_supported_export_backends() -> list[str | ExportBackend]:
         """Return export backends implemented by MolmoAct2."""
-        return [ExportBackend.TORCH, ExportBackend.OPENVINO]
+        return list(get_policy_export_backends("molmoact2"))

@@ -187,6 +187,22 @@ def policy_catalog(classes: dict[str, tuple[type, list[str]]]) -> PolicyCatalog:
     )
 
 
+def installed_policy_catalog() -> PolicyCatalog:
+    """Describe local Studio policies using their declared formats and installed extras."""
+    from physicalai.export.backends import get_policy_export_backends
+
+    backends: dict[str, list[str]] = {}
+    for name in sorted(_STUDIO_POLICIES):
+        formats = get_policy_export_backends(name)
+        if not formats:
+            continue
+        if missing := missing_policy_dependencies(name):
+            logger.warning("Policy {} is unavailable (missing optional dependencies): {}", name, ", ".join(missing))
+            continue
+        backends[name] = [str(backend) for backend in formats]
+    return declared_policy_catalog(backends)
+
+
 def declared_policy_catalog(backends: dict[str, list[str]]) -> PolicyCatalog:
     """Describe an image's declared capabilities without importing local policies."""
     return PolicyCatalog(

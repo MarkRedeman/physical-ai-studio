@@ -17,7 +17,12 @@ from physicalai.inference.manifest import ComponentSpec
 from physicalai.data.dataset import Dataset
 from physicalai.data.observation import ACTION, IMAGES, STATE, TASK, Feature, FeatureType, NormalizationParameters
 from physicalai.export import ExportablePolicyMixin, ExportBackend
-from physicalai.export.backends import ExportParameters, OpenVINOExportParameters, TorchExportParameters
+from physicalai.export.backends import (
+    ExportParameters,
+    OpenVINOExportParameters,
+    TorchExportParameters,
+    get_policy_export_backends,
+)
 from physicalai.policies.base import Policy
 from physicalai.train.optimizers import build_adamw_auto_precision
 from physicalai.train.schedulers import cosine_decay_with_warmup_scheduler
@@ -791,7 +796,7 @@ class XR0(XR0ExportablePolicyMixin, Policy):
         Returns:
             list[str | ExportBackend]: The supported export backends.
         """
-        return [ExportBackend.TORCH, ExportBackend.OPENVINO]
+        return list(get_policy_export_backends("xr0"))
 
     @staticmethod
     def _coerce_dataset_feature(feature: Feature) -> Feature:

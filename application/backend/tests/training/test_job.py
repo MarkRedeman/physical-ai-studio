@@ -27,7 +27,6 @@ import pytest
 from physicalai.export import ExportablePolicyMixin, ExportBackend
 from pydantic import SecretStr, ValidationError
 
-from api.policies import _available_policy_classes
 from training import RunOptions, TrainingJobSpec
 from training.job import (
     CHECKPOINT_NAME,
@@ -43,6 +42,7 @@ from training.job import (
     run_training_job,
     sanitize_extra_info_wandb_url,
 )
+from training.policy_catalog import available_policy_classes
 
 JOB = "training.job"
 
@@ -161,7 +161,7 @@ class TestTrainingJobSpec:
 class TestBuildPolicy:
     def test_studio_trainable_policy_constructors_accept_wizard_arguments(self) -> None:
         """Bind Studio's actual kwargs to opt-in constructors without downloading weights."""
-        available = _available_policy_classes()
+        available = available_policy_classes()
         assert available
         for name, (cls, _) in available.items():
             specs = [

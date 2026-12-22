@@ -25,6 +25,7 @@ from physicalai.export.backends import (
     ONNXExportParameters,
     OpenVINOExportParameters,
     TorchExportParameters,
+    get_policy_export_backends,
 )
 from physicalai.policies.rldx1.components.backbone.graph_safe_rldx1 import GraphSafeRldx1Model
 from physicalai.policies.rldx1.utils.export import (
@@ -71,7 +72,7 @@ class Rldx1ExportMixin(ExportablePolicyMixin):
         Returns:
             list[str | ExportBackend]: Supported export backend identifiers.
         """
-        return [ExportBackend.TORCH, ExportBackend.ONNX, ExportBackend.OPENVINO]
+        return list(get_policy_export_backends("rldx1"))
 
     @property
     def inputs_schema(self) -> list[InferenceFeature] | None:

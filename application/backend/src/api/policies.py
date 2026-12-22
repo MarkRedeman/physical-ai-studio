@@ -5,7 +5,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from huggingface_hub import HfApi
 from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError
-from loguru import logger
 from pydantic import BaseModel
 
 from api.dependencies import get_remote_trainer_service
@@ -15,11 +14,9 @@ from services.training_backends.local import resolve_hf_token
 from training.policy_catalog import (
     HUGGINGFACE_REQUIREMENTS,
     AvailablePolicy,
-    available_policy_classes,
     get_policy_training_configuration,
-    policy_catalog,
+    installed_policy_catalog,
 )
-from training.policy_catalog import missing_policy_dependencies as _missing_policy_dependencies
 from training.policy_training_configuration import PolicyTrainingConfiguration
 
 router = APIRouter(prefix="/api/policies", tags=["Policies"])
@@ -43,11 +40,6 @@ class HuggingFaceAccessResponse(BaseModel):
     requirements: list[HuggingFaceRequirementAccess]
 
 
-def _available_policy_classes() -> dict[str, tuple[type, list[str]]]:
-    """Resolve installed first-party policies and their export backends."""
-    return available_policy_classes(_missing_policy_dependencies, logger.warning)
-
-
 @router.get("/available")
 async def get_available_policies(
     service: Annotated[RemoteTrainerService, Depends(get_remote_trainer_service)],
@@ -56,7 +48,7 @@ async def get_available_policies(
     """Return policies available on the selected training target."""
     if remote_trainer_id is not None:
         return (await service.get_policy_catalog(remote_trainer_id)).available
-    return policy_catalog(_available_policy_classes()).available
+    return installed_policy_catalog().available
 
 
 @router.get("/backends")
@@ -67,7 +59,7 @@ async def get_supported_backends_per_policy(
     """Return export backends on the selected training target."""
     if remote_trainer_id is not None:
         return (await service.get_policy_catalog(remote_trainer_id)).backends
-    return policy_catalog(_available_policy_classes()).backends
+    return installed_policy_catalog().backends
 
 
 @router.get("/{policy}/default-training-config")

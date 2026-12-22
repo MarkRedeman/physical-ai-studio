@@ -29,6 +29,7 @@ from physicalai.export.backends import (
     ONNXExportParameters,
     OpenVINOExportParameters,
     TorchExportParameters,
+    get_policy_export_backends,
 )
 from physicalai.policies.base import Policy
 from physicalai.policies.mixins import RTCPolicyMixin, SnapFlowPolicyMixin
@@ -842,7 +843,7 @@ class Pi05(PeftPolicyMixin, SnapFlowPolicyMixin, RTCPolicyMixin, ExportablePolic
         Returns:
             list[str | ExportBackend]: A list of supported export backends.
         """
-        return [ExportBackend.TORCH, ExportBackend.OPENVINO, ExportBackend.EXECUTORCH]
+        return list(get_policy_export_backends("pi05"))
 
     # export() is provided by PeftPolicyMixin (merges LoRA adapters into a disposable
     # copy of self.model before delegating to ExportablePolicyMixin.export() via

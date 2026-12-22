@@ -28,6 +28,7 @@ from physicalai.export.backends import (
     ONNXExportParameters,
     OpenVINOExportParameters,
     TorchExportParameters,
+    get_policy_export_backends,
 )
 from physicalai.policies.base import Policy
 from physicalai.policies.mixins import RTCPolicyMixin, SnapFlowPolicyMixin
@@ -769,7 +770,7 @@ class SmolVLA(SnapFlowPolicyMixin, RTCPolicyMixin, ExportablePolicyMixin, Policy
         Returns:
             list[str | ExportBackend]: A list of supported export backends.
         """
-        return [ExportBackend.TORCH, ExportBackend.OPENVINO, ExportBackend.EXECUTORCH]
+        return list(get_policy_export_backends("smolvla"))
 
     @property
     def inputs_schema(self) -> list[InferenceFeature] | None:
