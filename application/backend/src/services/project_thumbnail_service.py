@@ -1,3 +1,6 @@
+from pathlib import Path
+
+from internal_datasets.lerobot.project_thumbnail import get_project_thumbnail_png
 from schemas import Project
 
 from .episode_thumbnail_service import EpisodeThumbnail, EpisodeThumbnailService
@@ -11,20 +14,10 @@ class ProjectThumbnailService:
         if len(project.datasets) == 0:
             return None
 
-        from internal_datasets.utils import get_internal_read_dataset
-
         dataset = project.datasets[0]
-        internal_dataset = get_internal_read_dataset(dataset)
-        episode_infos = internal_dataset.get_episode_infos()
-
-        if len(episode_infos) == 0:
+        result = get_project_thumbnail_png(Path(dataset.path), width, height)
+        if result is None:
             return None
 
-        episode_index = episode_infos[0].episode_index
-        return self._episode_thumbnail_service.get_thumbnail(
-            dataset_id=dataset.id,
-            dataset=internal_dataset,
-            episode_index=episode_index,
-            width=width,
-            height=height,
-        )
+        png, video_path, episode_index = result
+        return self._episode_thumbnail_service.from_video(png, video_path, dataset.id, episode_index, width, height)

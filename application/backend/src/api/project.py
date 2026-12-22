@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID
@@ -87,7 +88,9 @@ async def get_project_thumbnail(
 ) -> Response:
     """Get a project thumbnail from the first frame of the first episode in the first dataset."""
     project = await project_service.get_project_by_id(project_id)
-    thumbnail = project_thumbnail_service.get_thumbnail(project=project, width=width, height=height)
+    thumbnail = await asyncio.to_thread(
+        project_thumbnail_service.get_thumbnail, project=project, width=width, height=height
+    )
 
     if thumbnail is None:
         return Response(status_code=status.HTTP_404_NOT_FOUND)

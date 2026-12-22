@@ -2,6 +2,7 @@ import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import format_datetime
+from pathlib import Path
 from uuid import UUID
 
 from internal_datasets.dataset_client import DatasetClient
@@ -33,9 +34,26 @@ class EpisodeThumbnailService:
             return None
 
         thumbnail_bytes, video_path = result
+        return self.from_video(
+            thumbnail_bytes, video_path, dataset_id, episode_index, width, height, video_key=video_key
+        )
+
+    @staticmethod
+    def from_video(
+        thumbnail_bytes: bytes,
+        video_path: Path,
+        dataset_id: UUID,
+        episode_index: int,
+        width: int,
+        height: int,
+        *,
+        video_key: str | None = None,
+    ) -> EpisodeThumbnail:
+        """Build HTTP cache metadata from the source video version and thumbnail size."""
         video_stat = video_path.stat()
+        source = video_path if video_key is None else video_key
         etag_payload = (
-            f"{dataset_id}:{episode_index}:{video_key}:{width}x{height}:{video_stat.st_mtime_ns}:{video_stat.st_size}"
+            f"{dataset_id}:{episode_index}:{source}:{width}x{height}:{video_stat.st_mtime_ns}:{video_stat.st_size}"
         )
         etag = hashlib.sha256(etag_payload.encode()).hexdigest()
         last_modified = format_datetime(datetime.fromtimestamp(video_stat.st_mtime, tz=UTC), usegmt=True)
