@@ -1,24 +1,29 @@
-name: Publish Application RC
+name: Publish Application Images
 
 on:
   push:
     tags:
-      - 'app/v[0-9]+\.[0-9]+\.[0-9]+rc[0-9]+'
+      - "app/v[0-9]+.[0-9]+.[0-9]+rc[0-9]+"
+  workflow_dispatch:
 
 permissions: {} # No permissions by default
+
+concurrency:
+  group: publish-app-images-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   TRAINER_API_PROTOCOL_VERSION: "1"
 
 jobs:
   validate:
-    name: Validate RC tag
+    name: Validate app tag
     runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 5
     outputs:
-      rc_version: "${{ steps.validate.outputs.rc_version }}"
+      image_version: ${{ steps.validate.outputs.image_version }}
     steps:
       - &harden-runner
         name: Harden the runner (audit all outbound calls)
@@ -32,28 +37,39 @@ jobs:
           persist-credentials: false
           fetch-depth: 0 # Fetch all history and tags for validation
 
-      - name: Validate RC tag
+      - name: Validate app tag
         id: validate
         env:
-          TAG: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
         run: |
           set -euo pipefail
 
-          # Extract version from tag: app/v0.1.0rc1 -> 0.1.0rc1
-          RC_VERSION="${TAG#app/v}"
+          if ! [[ "$REF" =~ ^refs/tags/app/v[0-9]+\.[0-9]+\.[0-9]+(rc[0-9]+)?$ ]]; then
+            echo "::error::Select an app/vX.Y.Z or app/vX.Y.ZrcN tag"
+            exit 1
+          fi
+          TAG="${REF#refs/tags/}"
+          IMAGE_VERSION="${TAG#app/v}"
+          TAG_VERSION="${IMAGE_VERSION%rc*}"
 
-          # Extract base version without rc suffix: 0.1.0rc1 -> 0.1.0
-          TAG_VERSION="${RC_VERSION%rc*}"
+          # Read the Studio package version from its project metadata.
+          APP_VERSION="$(grep -m1 '^version = ' application/backend/pyproject.toml | sed -E 's/version = "(.*)"/\1/')"
+          if [[ "$TAG_VERSION" != "$APP_VERSION" ]]; then
+            echo "::error::Tag '${TAG}' does not match Studio app version '${APP_VERSION}'"
+            exit 1
+          fi
+
+          if [[ "$IMAGE_VERSION" != *rc* ]]; then
+            echo "image_version=$IMAGE_VERSION" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
           # Extract RC number: 0.1.0rc1 -> 1
-          RC_NUMBER="${RC_VERSION##*rc}"
-
-          # Read the Studio package version from its project metadata
-          APP_VERSION="$(grep -m1 '^version = ' application/backend/pyproject.toml | sed -E 's/version = "(.*)"/\1/')"
+          RC_NUMBER="${IMAGE_VERSION##*rc}"
 
           echo "::group::Validation parameters"
           echo "Tag: $TAG"
-          echo "RC version: $RC_VERSION"
+          echo "RC version: $IMAGE_VERSION"
           echo "Tag base version: $TAG_VERSION"
           echo "RC number: $RC_NUMBER"
           echo "App version: $APP_VERSION"
@@ -65,20 +81,6 @@ jobs:
             exit 1
           fi
           echo "✓ RC number is valid"
-
-          # Validate app version format (semver: major.minor.patch)
-          if ! [[ "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::App version is not valid semver: '$APP_VERSION'"
-            exit 1
-          fi
-          echo "✓ App version has valid semver format"
-
-          # Validate tag version matches project metadata
-          if [[ "$TAG_VERSION" != "$APP_VERSION" ]]; then
-            echo "::error::Tag version '$TAG_VERSION' does not match Studio app version '$APP_VERSION'"
-            exit 1
-          fi
-          echo "✓ Tag version matches app version"
 
           # Validate base release exists for patch releases
           PATCH_VERSION="${TAG_VERSION##*.}"
@@ -120,10 +122,10 @@ jobs:
             echo "✓ Previous RC tag ${PREV_RC_TAG} exists"
           fi
 
-          echo "rc_version=$RC_VERSION" >> "$GITHUB_OUTPUT"
+          echo "image_version=$IMAGE_VERSION" >> "$GITHUB_OUTPUT"
 
-  publish-rc:
-    name: Build and push container RC (${{ matrix.device }})
+  publish-studio:
+    name: Build and push Studio image (${{ matrix.device }})
     needs: validate
     runs-on: ubuntu-latest
     permissions:
@@ -157,7 +159,7 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/physical-ai-studio-${{ matrix.device }}
           tags: |
-            type=raw,value=${{ needs.validate.outputs.rc_version }}
+            type=raw,value=${{ needs.validate.outputs.image_version }}
 
       - name: Build and push Docker image
         uses: $/.github/actions/docker-build # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
@@ -166,7 +168,7 @@ jobs:
           push: "true"
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          use-cache: "false" # Disable cache for RC builds (security and reproducibility)
+          use-cache: "false" # Disable cache for release builds (security and reproducibility)
           # RC/release images must always be the redistributable target for CUDA license compliance.
           enable-compile-model: "false"
 
@@ -177,16 +179,15 @@ jobs:
 
       - name: Output summary
         env:
-          RC_VERSION: ${{ needs.validate.outputs.rc_version }}
+          IMAGE_VERSION: ${{ needs.validate.outputs.image_version }}
           DEVICE: ${{ matrix.device }}
           IMAGE_TAG: ${{ steps.meta.outputs.tags }}
-          REPO_OWNER: ${{ github.repository_owner }}
         run: |
-          cat >> $GITHUB_STEP_SUMMARY <<EOF
-          ## ✅ Release Candidate Container Image Published
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## ✅ Studio Container Image Published
 
-          ### Release Candidate Information
-          - **RC Version:** \`${RC_VERSION}\`
+          ### Build Information
+          - **Version:** \`${IMAGE_VERSION}\`
           - **Device:** \`${DEVICE}\`
           - **Commit:** \`${GITHUB_SHA:0:8}\`
 
@@ -208,8 +209,8 @@ jobs:
           \`\`\`
           EOF
 
-  publish-rc-trainer:
-    name: Build and push trainer container RC (${{ matrix.device }})
+  publish-trainer:
+    name: Build and push trainer image (${{ matrix.device }})
     needs: validate
     runs-on: ubuntu-latest
     permissions:
@@ -246,7 +247,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Build and push trainer RC image
+      - name: Build and push trainer image
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -257,36 +258,36 @@ jobs:
           target: physicalai-trainer-${{ matrix.device }}-redistributable
           platforms: linux/amd64
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/physicalai-trainer-${{ matrix.device }}:${{ needs.validate.outputs.rc_version }}
+          tags: ghcr.io/${{ github.repository_owner }}/physicalai-trainer-${{ matrix.device }}:${{ needs.validate.outputs.image_version }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ needs.validate.outputs.rc_version }}
+            org.opencontainers.image.version=${{ needs.validate.outputs.image_version }}
             org.opencontainers.image.created=${{ steps.build-metadata.outputs.created }}
             org.open-edge-platform.physicalai.trainer.api-protocol=${{ env.TRAINER_API_PROTOCOL_VERSION }}
           build-args: |
             GIT_SHA=${{ github.sha }}
             BUILD_DATE=${{ steps.build-metadata.outputs.created }}
-            APPLICATION_VERSION=${{ needs.validate.outputs.rc_version }}
+            APPLICATION_VERSION=${{ needs.validate.outputs.image_version }}
             TRAINER_API_PROTOCOL_VERSION=${{ env.TRAINER_API_PROTOCOL_VERSION }}
             PHYSICALAI_TRAIN_VERSION=${{ steps.build-metadata.outputs.library-version }}
 
       - name: Sign trainer image
         uses: open-edge-platform/geti-ci/actions/sign-image@d11f15c3a23b05dc4abecbef70ff05a6b74b0cab # sign-image/v0.1.3
         with:
-          image-uri: ghcr.io/${{ github.repository_owner }}/physicalai-trainer-${{ matrix.device }}:${{ needs.validate.outputs.rc_version }}
+          image-uri: ghcr.io/${{ github.repository_owner }}/physicalai-trainer-${{ matrix.device }}:${{ needs.validate.outputs.image_version }}
 
       - name: Output summary
         env:
-          RC_VERSION: ${{ needs.validate.outputs.rc_version }}
+          IMAGE_VERSION: ${{ needs.validate.outputs.image_version }}
           DEVICE: ${{ matrix.device }}
-          IMAGE_TAG: ghcr.io/${{ github.repository_owner }}/physicalai-trainer-${{ matrix.device }}:${{ needs.validate.outputs.rc_version }}
+          IMAGE_TAG: ghcr.io/${{ github.repository_owner }}/physicalai-trainer-${{ matrix.device }}:${{ needs.validate.outputs.image_version }}
         run: |
-          cat >> $GITHUB_STEP_SUMMARY <<EOF
-          ## ✅ Release Candidate Trainer Image Published
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## ✅ Trainer Container Image Published
 
-          ### Release Candidate Information
-          - **RC Version:** \`${RC_VERSION}\`
+          ### Build Information
+          - **Version:** \`${IMAGE_VERSION}\`
           - **Device:** \`${DEVICE}\`
           - **Commit:** \`${GITHUB_SHA:0:8}\`
 

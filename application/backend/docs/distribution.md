@@ -75,10 +75,10 @@ The UI is included through a `force_include` entry that `scripts/hatch_build.py`
 
 ## GitHub Actions
 
-The wheel is build and published using GitHub Actions.
+The wheel is built and published using GitHub Actions.
 
 - **TestPyPI** — Publishes on every push to `main` (or manual dispatch). Appends `.dev<timestamp>` to the version for unique uploads.
-- **PyPI** — Publishes when an `app/vX.Y.Z` tag is pushed. Validates the tag against `application/backend/pyproject.toml` before building; that project metadata is the source of truth for the Studio package version.
+- **PyPI** — Release Please dispatches the publisher on the `app/vX.Y.Z` tag. The publisher also supports tag pushes and manual runs. It validates the tag against `application/backend/pyproject.toml`, the source of truth for the Studio package version. See the [release process](../../../RELEASE.md) for the full flow.
 
 ### Test From TestPyPI
 

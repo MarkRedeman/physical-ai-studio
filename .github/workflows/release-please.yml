@@ -1,0 +1,69 @@
+name: Release Please
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-please-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Create tags and GitHub Releases
+      pull-requests: write # Create and update release PRs
+    outputs:
+      app-tag: ${{ steps.release.outputs['application--tag_name'] }}
+      lib-tag: ${{ steps.release.outputs['library--tag_name'] }}
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
+        with:
+          config-file: .github/release-please-config.json
+          manifest-file: .github/.release-please-manifest.json
+          target-branch: main
+
+  publish:
+    name: Dispatch ${{ matrix.workflow }}
+    needs: release-please
+    if: ${{ !cancelled() && (needs.release-please.outputs.app-tag != '' || needs.release-please.outputs.lib-tag != '') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # Dispatch the publishers on the exact release tag
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - workflow: publish-pypi.yml
+            tag: ${{ needs.release-please.outputs.lib-tag }}
+          - workflow: publish-app-pypi.yml
+            tag: ${{ needs.release-please.outputs.app-tag }}
+          - workflow: publish-rc-app.yml
+            tag: ${{ needs.release-please.outputs.app-tag }}
+    steps:
+      - name: Harden the runner
+        if: matrix.tag != ''
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Dispatch publisher
+        if: matrix.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: ${{ matrix.workflow }}
+          TAG: ${{ matrix.tag }}
+        # Tags created with GITHUB_TOKEN don't trigger push workflows.
+        run: gh workflow run "$WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref "$TAG"
