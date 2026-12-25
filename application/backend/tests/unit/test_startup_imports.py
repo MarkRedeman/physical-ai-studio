@@ -18,17 +18,18 @@ def test_studio_starts_without_importing_ml_frameworks(tmp_path: Path) -> None:
         from cli import cli
         from cli.database import _run_migrations
         from main import app
-        from cameras.registry import get_camera_catalog_registry
         from fastapi.testclient import TestClient
+        from plugins.catalog_registry import get_camera_catalog_registry
 
         _run_migrations()
         with (
             patch("core.lifecycle.sweep_stale_blocks"),
             patch("core.scheduler.Scheduler.start_workers"),
-            patch("utils.serial_robot_tools.list_ports.comports", return_value=[]),
+            patch("utils.serial_robot_tools.list_ports.comports", return_value=[]) as scan_ports,
             patch("internal_datasets.lerobot.video_encoding_settings._encode_probe", return_value=True),
             TestClient(app) as client,
         ):
+            scan_ports.assert_called_once_with()
             get_camera_catalog_registry()
             for path in (
                 "/api/health",
@@ -44,10 +45,13 @@ def test_studio_starts_without_importing_ml_frameworks(tmp_path: Path) -> None:
         heavy = {
             "torch", "torchvision", "torchcodec", "torchao", "triton", "lerobot",
             "diffusers", "transformers", "datasets", "lightning", "openvino", "openvino_tokenizers",
-            "cv2", "pandas", "pyarrow", "boto3", "sigstore",
+            "cv2", "pandas", "pyarrow", "boto3", "sigstore", "asyncssh", "cli.hf",
         }
         loaded = heavy.intersection(sys.modules)
         assert not loaded, sorted(loaded)
+
+        # The deferred import must still be warning-free on first SSH use.
+        import asyncssh
     """)
     backend_dir = Path(__file__).resolve().parents[2]
     env = {
