@@ -319,6 +319,33 @@ def _register_camera_diagnostic_tool(
         }
 
 
+def _register_usb_doctor_tool(mcp: MCPServer) -> None:
+    @mcp.tool()
+    async def diagnose_usb_connections(selector: str | None = None, tree: bool = False) -> dict[str, Any]:
+        """Run `physicalai doctor` USB topology and congestion diagnostics (Linux only, passive inspection).
+
+        Args:
+            selector: Optional USB device ID, endpoint path (e.g. '/dev/video0' or '/dev/ttyACM0'), or unique alias.
+            tree: Include the USB hub topology tree in the rendered text output.
+        """
+        import asyncio
+
+        from physicalai.diagnostics import diagnose, render
+
+        try:
+            report = await asyncio.to_thread(diagnose, selector)
+        except NotImplementedError as exc:
+            return {"supported": False, "error": str(exc)}
+        except ValueError as exc:
+            return {"supported": True, "error": str(exc)}
+
+        return {
+            "supported": True,
+            "rendered": render.render_report(report, tree=tree, ansi=False),
+            "report": report.to_dict(),
+        }
+
+
 def _register_setup_tools(mcp: MCPServer, *, on_invalidate: InvalidateCallback | None) -> None:
     def _notify_invalidate(resources: list[str]) -> None:
         if on_invalidate is not None:
@@ -511,6 +538,7 @@ def create_studio_mcp_server(
     _register_diagnostic_tools(mcp, camera_claim_registry=camera_claim_registry, settings=resolved_settings)
     _register_robot_diagnostic_tool(mcp, runtime_session_registry=runtime_session_registry)
     _register_camera_diagnostic_tool(mcp, camera_claim_registry=camera_claim_registry)
+    _register_usb_doctor_tool(mcp)
     _register_setup_tools(mcp, on_invalidate=on_invalidate)
     _register_update_tools(mcp, on_invalidate=on_invalidate)
     register_analysis_tools(mcp, require_ctx=_require_ctx)

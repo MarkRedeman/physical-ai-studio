@@ -385,6 +385,7 @@ async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
             "discover_serial_ports",
             "diagnose_robot_connection",
             "diagnose_camera_connection",
+            "diagnose_usb_connections",
             "get_recent_logs",
             "create_robot",
             "create_camera",
@@ -413,6 +414,22 @@ async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
         assert logs_resp.status_code == 200
         body = logs_resp.json()["result"]
         assert "ERROR camera busy" in str(body)
+
+        doctor_resp = await client.post(
+            "/",
+            headers=auth_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "diagnose_usb_connections", "arguments": {"tree": True}},
+            },
+        )
+        assert doctor_resp.status_code == 200
+        doctor_result = doctor_resp.json()["result"]["structuredContent"]
+        assert doctor_result["supported"] is True
+        assert "USB connection diagnostics" in doctor_result["rendered"]
+        assert "findings" in doctor_result["report"]
 
         # Verify mcp_cli helper works against the same authenticated MCP endpoint
         from agents.mcp_cli import call_mcp_tool, list_mcp_tools
