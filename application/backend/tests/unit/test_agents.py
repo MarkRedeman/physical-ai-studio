@@ -719,3 +719,22 @@ def test_find_documentation_search() -> None:
 
     dev_res = search_documentation(section="development")
     assert all(m["section"] == "development" for m in dev_res["matches"])
+
+
+def test_context_specific_system_prompts() -> None:
+    from agents.prompts import build_studio_system_prompt, build_workspace_agents_md
+
+    global_prompt = build_studio_system_prompt(has_project=False)
+    project_prompt = build_studio_system_prompt(has_project=True)
+
+    assert "No Project Selected" in global_prompt
+    assert "create_project" in global_prompt
+    assert "### Next steps" in global_prompt
+    assert "```suggestions" in global_prompt
+
+    assert "Active Project" in project_prompt
+    assert "diagnose_robot_connection" in project_prompt
+    assert "### Next steps" in project_prompt
+
+    assert build_workspace_agents_md(has_project=False).startswith("# Physical AI Studio Workspace")
+    assert build_workspace_agents_md(has_project=True).startswith("# Physical AI Studio Project Workspace")

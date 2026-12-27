@@ -203,13 +203,50 @@
     word-break: break-word;
 }
 
+.assistantGroup {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spectrum-global-dimension-size-75);
+    max-width: 96%;
+}
+
 .assistantBubble {
     align-self: flex-start;
-    max-width: 96%;
+    max-width: 100%;
     padding: var(--spectrum-global-dimension-size-100) var(--spectrum-global-dimension-size-150);
     border-radius: var(--spectrum-alias-border-radius-regular);
     background-color: var(--spectrum-global-color-gray-200);
     word-break: break-word;
+}
+
+.suggestionActions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spectrum-global-dimension-size-75);
+}
+
+.suggestionButton {
+    text-align: left;
+    padding: 0.35rem 0.65rem;
+    border-radius: var(--spectrum-alias-border-radius-regular);
+    border: 1px solid var(--spectrum-global-color-blue-600);
+    background-color: transparent;
+    color: var(--spectrum-global-color-blue-700);
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.suggestionButton:hover:not(:disabled) {
+    background-color: var(--spectrum-global-color-blue-600);
+    color: var(--spectrum-global-color-static-white);
+}
+
+.suggestionButton:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 
 .thoughtDetails {

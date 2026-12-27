@@ -17,7 +17,7 @@ import { useLocation } from 'react-router';
 
 import { useAgentDrawer } from './agent-drawer-context';
 import { AgentIntegrationsPanel } from './agent-integrations-panel';
-import { AgentMarkdown } from './agent-markdown';
+import { AgentMarkdown, extractSuggestions } from './agent-markdown';
 import { AgentToolCard } from './agent-tool-card';
 import { AgentChatItem } from './types';
 import { useAgentSession } from './use-agent-session';
@@ -60,9 +60,15 @@ function getStarterPrompts(projectId: string | undefined, pathname: string): str
 
 const ChatItemView = ({
     item,
+    isLatest,
+    canInteract,
+    onSelectSuggestion,
     onRespondPermission,
 }: {
     item: AgentChatItem;
+    isLatest: boolean;
+    canInteract: boolean;
+    onSelectSuggestion: (prompt: string) => void;
     onRespondPermission: (requestId: string, optionId: string | null) => void;
 }) => {
     if (item.kind === 'user') {
@@ -70,15 +76,33 @@ const ChatItemView = ({
     }
 
     if (item.kind === 'assistant') {
+        const { body, suggestions } = extractSuggestions(item.text);
         return (
-            <div className={classes.assistantBubble}>
-                {item.thought ? (
-                    <details className={classes.thoughtDetails}>
-                        <summary>Reasoning</summary>
-                        <AgentMarkdown content={item.thought} />
-                    </details>
+            <div className={classes.assistantGroup}>
+                <div className={classes.assistantBubble}>
+                    {item.thought ? (
+                        <details className={classes.thoughtDetails}>
+                            <summary>Reasoning</summary>
+                            <AgentMarkdown content={item.thought} />
+                        </details>
+                    ) : null}
+                    {body ? <AgentMarkdown content={body} /> : <div>...</div>}
+                </div>
+                {isLatest && suggestions.length > 0 ? (
+                    <div className={classes.suggestionActions} aria-label='Suggested next actions'>
+                        {suggestions.map((suggestion) => (
+                            <button
+                                key={suggestion}
+                                type='button'
+                                className={classes.suggestionButton}
+                                disabled={!canInteract}
+                                onClick={() => onSelectSuggestion(suggestion)}
+                            >
+                                {suggestion}
+                            </button>
+                        ))}
+                    </div>
                 ) : null}
-                {item.text ? <AgentMarkdown content={item.text} /> : <div>...</div>}
             </div>
         );
     }
@@ -358,8 +382,15 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
                         </div>
                     </Flex>
                 ) : (
-                    items.map((item) => (
-                        <ChatItemView key={item.id} item={item} onRespondPermission={respondPermission} />
+                    items.map((item, idx) => (
+                        <ChatItemView
+                            key={item.id}
+                            item={item}
+                            isLatest={idx === items.length - 1}
+                            canInteract={isConnected && !isBusy}
+                            onSelectSuggestion={(promptText) => sendPrompt(promptText, { page: pathname })}
+                            onRespondPermission={respondPermission}
+                        />
                     ))
                 )}
                 <div ref={messagesEndRef} />

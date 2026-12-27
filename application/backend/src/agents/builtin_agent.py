@@ -45,6 +45,7 @@ from acp.schema import (
 from loguru import logger
 
 from agents.mcp_cli import call_mcp_tool, list_mcp_tools
+from agents.prompts import build_studio_system_prompt
 
 _DEFAULT_BASE_URL = "http://127.0.0.1:8000/v3"
 _DEFAULT_MODEL = "OpenVINO/Qwen3-4B-int4-ov"
@@ -59,12 +60,6 @@ _MUTATING_TOOLS = frozenset(
         "update_camera",
         "update_environment",
     }
-)
-
-_SYSTEM_PROMPT = (
-    "You are the built-in Physical AI Studio Assistant. Help the user inspect their project, "
-    "debug robot and camera connection issues, and configure robots, cameras, and environments "
-    "using the available Physical AI Studio tools. Be concise and actionable."
 )
 
 
@@ -556,9 +551,13 @@ class BuiltinStudioAgent:
         session: _AssistantSession,
         openai_tools: list[dict[str, Any]],
     ) -> tuple[str, list[dict[str, Any]]]:
+        has_project = os.environ.get("STUDIO_HAS_PROJECT", "1") == "1"
         payload: dict[str, Any] = {
             "model": session.model,
-            "messages": [{"role": "system", "content": _SYSTEM_PROMPT}, *session.messages],
+            "messages": [
+                {"role": "system", "content": build_studio_system_prompt(has_project=has_project)},
+                *session.messages,
+            ],
             "stream": True,
         }
         if openai_tools:

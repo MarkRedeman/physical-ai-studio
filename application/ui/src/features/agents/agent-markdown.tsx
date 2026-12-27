@@ -9,6 +9,25 @@ interface AgentMarkdownProps {
     content: string;
 }
 
+const SUGGESTIONS_BLOCK_RE = /```suggestions\s*\n([\s\S]*?)```/g;
+const TRAILING_PARTIAL_SUGGESTIONS_RE = /\n?```suggestions[\s\S]*$/;
+
+export function extractSuggestions(content: string): { body: string; suggestions: string[] } {
+    const suggestions: string[] = [];
+    let body = content.replace(SUGGESTIONS_BLOCK_RE, (_match, block: string) => {
+        for (const rawLine of block.split('\n')) {
+            const cleaned = rawLine.replace(/^[-*•\d.)\s]+/, '').trim();
+            if (cleaned) {
+                suggestions.push(cleaned);
+            }
+        }
+        return '';
+    });
+    // Hide an in-progress trailing ```suggestions fence while streaming.
+    body = body.replace(TRAILING_PARTIAL_SUGGESTIONS_RE, '').trim();
+    return { body, suggestions };
+}
+
 const CodeBlock = ({ language, code }: { language: string; code: string }) => {
     const [copied, setCopied] = useState(false);
 

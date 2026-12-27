@@ -3,7 +3,7 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { render } from '../../test-utils/render';
-import { AgentMarkdown } from './agent-markdown';
+import { AgentMarkdown, extractSuggestions } from './agent-markdown';
 
 describe('AgentMarkdown', () => {
     it('renders GFM tables, lists, inline code, and safe external links', () => {
@@ -49,5 +49,29 @@ describe('AgentMarkdown', () => {
 
         expect(container.querySelector('script')).toBeNull();
         expect(screen.getByText(/Hello/i)).toBeInTheDocument();
+    });
+
+    it('extracts clickable suggestions from fenced suggestions blocks and hides partial fences', () => {
+        const full = [
+            'Camera `/dev/video0` is busy.',
+            '',
+            '### Next steps',
+            '1. Stop the active recording session.',
+            '',
+            '```suggestions',
+            'Check live runtime sessions',
+            'Run USB doctor',
+            '```',
+        ].join('\n');
+
+        const parsed = extractSuggestions(full);
+        expect(parsed.body).toContain('Camera `/dev/video0` is busy.');
+        expect(parsed.body).not.toContain('```suggestions');
+        expect(parsed.suggestions).toEqual(['Check live runtime sessions', 'Run USB doctor']);
+
+        const partial = 'Summary text.\n\n```suggestions\nCheck live';
+        const partialParsed = extractSuggestions(partial);
+        expect(partialParsed.body).toBe('Summary text.');
+        expect(partialParsed.suggestions).toEqual([]);
     });
 });

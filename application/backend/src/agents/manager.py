@@ -36,6 +36,7 @@ from acp.schema import (
     McpServerStdio,
     PermissionOption,
     RequestPermissionResponse,
+    SystemPrompt,
     TextContentBlock,
     ToolCallProgress,
     ToolCallStart,
@@ -45,6 +46,7 @@ from acp.schema import (
 from loguru import logger
 
 from agents.mcp_server import StudioMcpContext
+from agents.prompts import build_studio_system_prompt, build_workspace_agents_md
 from agents.registry import AgentDefinition, AgentRegistry
 from schemas.agent import (
     AgentConfigOption,
@@ -56,39 +58,6 @@ from schemas.agent import (
     PreviousAgentSessionInfo,
 )
 from settings import Settings, get_settings
-
-_WORKSPACE_AGENTS_MD = """# Physical AI Studio Project Workspace
-
-You are connected to Physical AI Studio via the `physicalai-studio` MCP server.
-
-## Available Capabilities
-- Manage projects (`list_projects`, `create_project`) and inspect the active project
-  (`get_project_overview`, `list_robot_catalog`, `list_camera_catalog`).
-- Diagnose hardware and connections (`discover_cameras`, `discover_serial_ports`,
-  `diagnose_robot_connection`, `diagnose_camera_connection`, `diagnose_usb_connections`,
-  `collect_usb_inventory`, `get_system_hardware`, `get_live_sessions`, `get_recent_logs`).
-- Configure and update entities (`create_robot`, `update_robot`, `create_camera`,
-  `update_camera`, `create_environment`, `update_environment`).
-- Analyze datasets, models, metrics, policies, and jobs (`list_datasets`, `get_dataset_summary`,
-  `inspect_episode`, `list_models`, `get_training_metrics`, `list_policies`, `list_project_jobs`).
-- Direct users to relevant Studio documentation pages (`find_documentation`).
-
-## Fallback CLI Access (when native MCP tools are not exposed by your harness)
-If the `physicalai-studio` MCP tools do not appear as native tools in your session
-(for example in `pi-acp`), invoke them via shell using `$STUDIO_MCP_CLI`:
-
-```bash
-$STUDIO_MCP_CLI list
-$STUDIO_MCP_CLI call get_project_overview '{}'
-$STUDIO_MCP_CLI call discover_cameras '{"include_in_use": true}'
-$STUDIO_MCP_CLI call discover_serial_ports '{}'
-```
-
-## Guidelines
-- Always inspect existing project state and hardware before proposing or creating new entities.
-- Never attempt to actuate physical robot hardware directly; guide the user to Studio's calibration/teleop UI.
-- Keep responses concise and actionable.
-"""
 
 
 def _extract_text(content: Any) -> str:
@@ -418,9 +387,9 @@ class AcpSessionManager:
         workspace.mkdir(parents=True, exist_ok=True)
         agents_md = workspace / "AGENTS.md"
         if not agents_md.exists() or agents_md.read_text(encoding="utf-8").startswith(
-            "# Physical AI Studio Project Workspace"
+            ("# Physical AI Studio Project Workspace", "# Physical AI Studio Workspace")
         ):
-            agents_md.write_text(_WORKSPACE_AGENTS_MD, encoding="utf-8")
+            agents_md.write_text(build_workspace_agents_md(has_project=project_id is not None), encoding="utf-8")
 
         # Write project-local Pi MCP config referencing ${STUDIO_MCP_TOKEN} (never persists secrets).
         pi_dir = workspace / ".pi"
@@ -438,12 +407,13 @@ class AcpSessionManager:
         pi_mcp_path.write_text(json.dumps(pi_mcp_config, indent=2) + "\n", encoding="utf-8")
         return workspace
 
-    def _build_agent_env(self, definition: AgentDefinition, mcp_token: str) -> dict[str, str]:
+    def _build_agent_env(self, definition: AgentDefinition, mcp_token: str, *, has_project: bool) -> dict[str, str]:
         env = {
             **os.environ,
             "STUDIO_MCP_URL": self._resolve_mcp_url(),
             "STUDIO_MCP_TOKEN": mcp_token,
             "STUDIO_MCP_CLI": f"{sys.executable} -m agents.mcp_cli",
+            "STUDIO_HAS_PROJECT": "1" if has_project else "0",
         }
         if definition.id == "studio-assistant":
             assistant = get_settings().agents.assistant
@@ -606,13 +576,14 @@ class AcpSessionManager:
 
         try:
             acp_client = _StudioAcpClient()
+            has_project = project_id is not None
             conn, _proc = await exit_stack.enter_async_context(
                 acp.spawn_agent_process(
                     acp_client,  # type: ignore[arg-type]
                     binary_path,
                     *launch_args,
                     cwd=str(workspace),
-                    env=self._build_agent_env(definition, mcp_token),
+                    env=self._build_agent_env(definition, mcp_token, has_project=has_project),
                 )
             )
 
@@ -623,6 +594,13 @@ class AcpSessionManager:
 
             agent_caps = init_resp.agent_capabilities
             mcp_servers = self._build_mcp_servers(agent_caps, mcp_token)
+            session_caps = agent_caps.session_capabilities if agent_caps else None
+            system_prompt: SystemPrompt | None = None
+            if session_caps and getattr(session_caps, "system_prompt", None) is not None:
+                system_prompt = SystemPrompt(
+                    mode="append",
+                    content=[TextContentBlock(type="text", text=build_studio_system_prompt(has_project=has_project))],
+                )
 
             agent_name = (
                 init_resp.agent_info.name
@@ -645,12 +623,12 @@ class AcpSessionManager:
             acp_client.session = placeholder
 
             if resume_session_id:
-                session_caps = agent_caps.session_capabilities if agent_caps else None
                 if agent_caps and agent_caps.load_session:
                     loaded = await conn.load_session(
                         cwd=str(workspace),
                         session_id=resume_session_id,
                         mcp_servers=mcp_servers,
+                        system_prompt=system_prompt,
                     )
                     placeholder.acp_session_id = resume_session_id
                     placeholder.config_options = _normalize_config_options(getattr(loaded, "config_options", None))
@@ -659,13 +637,18 @@ class AcpSessionManager:
                         session_id=resume_session_id,
                         cwd=str(workspace),
                         mcp_servers=mcp_servers,
+                        system_prompt=system_prompt,
                     )
                     placeholder.acp_session_id = resume_session_id
                     placeholder.config_options = _normalize_config_options(getattr(resumed, "config_options", None))
                 else:
                     raise ValueError(f"Agent '{definition.id}' does not support loading or resuming sessions.")
             else:
-                new_sess_resp = await conn.new_session(cwd=str(workspace), mcp_servers=mcp_servers)
+                new_sess_resp = await conn.new_session(
+                    cwd=str(workspace),
+                    mcp_servers=mcp_servers,
+                    system_prompt=system_prompt,
+                )
                 placeholder.acp_session_id = new_sess_resp.session_id
                 placeholder.config_options = _normalize_config_options(getattr(new_sess_resp, "config_options", None))
 
