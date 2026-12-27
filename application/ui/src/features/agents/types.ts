@@ -4,6 +4,20 @@ export interface PermissionOption {
     kind: string;
 }
 
+export interface AgentConfigOptionChoice {
+    value: string;
+    name: string;
+    description?: string | null;
+}
+
+export interface AgentConfigOption {
+    id: string;
+    name: string;
+    category?: string | null;
+    current_value: string;
+    options: AgentConfigOptionChoice[];
+}
+
 export interface ToolDiffContent {
     type: 'diff';
     path: string;
@@ -62,6 +76,8 @@ export type AgentChatItem =
 export interface AgentServerEventMessage {
     type:
         | 'session_ready'
+        | 'config_options_update'
+        | 'user_message_chunk'
         | 'agent_message_chunk'
         | 'agent_thought_chunk'
         | 'tool_call_start'

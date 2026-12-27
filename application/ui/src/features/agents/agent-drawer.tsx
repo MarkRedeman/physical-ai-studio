@@ -83,9 +83,11 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
     const {
         agents,
         isLoadingAgents,
+        previousSessions,
         selectedAgentId,
         sessionId,
         agentName,
+        configOptions,
         items,
         isBusy,
         isStarting,
@@ -95,6 +97,7 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
         sendPrompt,
         cancelTurn,
         respondPermission,
+        setConfigOption,
     } = useAgentSession(projectId);
 
     const activeAgent = agents.find((a) => a.id === selectedAgentId) ?? agents[0];
@@ -141,6 +144,29 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
                 </Flex>
             </div>
 
+            {sessionId && configOptions.length > 0 ? (
+                <div className={classes.configBar}>
+                    {configOptions.map((opt) => (
+                        <label key={opt.id} className={classes.configField}>
+                            <span className={classes.configLabel}>{opt.name}</span>
+                            <select
+                                aria-label={opt.name}
+                                className={classes.configSelect}
+                                value={opt.current_value}
+                                disabled={!isConnected || isBusy}
+                                onChange={(e) => setConfigOption(opt.id, e.target.value)}
+                            >
+                                {opt.options.map((choice) => (
+                                    <option key={choice.value} value={choice.value}>
+                                        {choice.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                    ))}
+                </div>
+            ) : null}
+
             <div className={classes.messages}>
                 {isLoadingAgents ? (
                     <Loading mode='inline' />
@@ -151,13 +177,44 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
                             configure environments.
                         </Text>
                         {activeAgent?.status === 'available' ? (
-                            <Button
-                                variant='accent'
-                                isPending={isStarting}
-                                onPress={() => void startSession(activeAgent.id)}
-                            >
-                                Start {activeAgent.name} session
-                            </Button>
+                            <>
+                                <Button
+                                    variant='accent'
+                                    isPending={isStarting}
+                                    onPress={() => void startSession(activeAgent.id)}
+                                >
+                                    Start {activeAgent.name} session
+                                </Button>
+
+                                {previousSessions.length > 0 ? (
+                                    <div className={classes.previousSessions}>
+                                        <Heading level={5} margin={0}>
+                                            Previous sessions
+                                        </Heading>
+                                        {previousSessions.map((prev) => (
+                                            <div key={prev.session_id} className={classes.previousSessionRow}>
+                                                <div className={classes.previousSessionMeta}>
+                                                    <span className={classes.previousSessionTitle}>
+                                                        {prev.title || prev.session_id}
+                                                    </span>
+                                                    {prev.updated_at ? (
+                                                        <span className={classes.previousSessionDate}>
+                                                            {new Date(prev.updated_at).toLocaleString()}
+                                                        </span>
+                                                    ) : null}
+                                                </div>
+                                                <Button
+                                                    variant='secondary'
+                                                    isPending={isStarting}
+                                                    onPress={() => void startSession(activeAgent.id, prev.session_id)}
+                                                >
+                                                    Resume
+                                                </Button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : null}
+                            </>
                         ) : (
                             <div className={classes.errorCard}>
                                 {activeAgent?.status_detail ??

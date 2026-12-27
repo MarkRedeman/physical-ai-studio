@@ -4,10 +4,53 @@ import { useQueryClient } from '@tanstack/react-query';
 import useWebSocket, { ReadyState } from 'react-use-websocket';
 
 import { $api, fetchClient } from '../../api/client';
-import { AgentChatItem, AgentServerEventMessage, PermissionOption, ToolCallContentItem } from './types';
+import {
+    AgentChatItem,
+    AgentConfigOption,
+    AgentServerEventMessage,
+    PermissionOption,
+    ToolCallContentItem,
+} from './types';
 
 function asString(value: unknown, fallback = ''): string {
     return typeof value === 'string' ? value : fallback;
+}
+
+function asConfigOptions(value: unknown): AgentConfigOption[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    const result: AgentConfigOption[] = [];
+    for (const entry of value) {
+        if (typeof entry !== 'object' || entry === null) {
+            continue;
+        }
+        const record = entry as Record<string, unknown>;
+        if (
+            typeof record.id !== 'string' ||
+            typeof record.name !== 'string' ||
+            typeof record.current_value !== 'string' ||
+            !Array.isArray(record.options)
+        ) {
+            continue;
+        }
+        const options = record.options
+            .filter((opt): opt is Record<string, unknown> => typeof opt === 'object' && opt !== null)
+            .filter((opt) => typeof opt.value === 'string' && typeof opt.name === 'string')
+            .map((opt) => ({
+                value: opt.value as string,
+                name: opt.name as string,
+                description: typeof opt.description === 'string' ? opt.description : null,
+            }));
+        result.push({
+            id: record.id,
+            name: record.name,
+            category: typeof record.category === 'string' ? record.category : null,
+            current_value: record.current_value,
+            options,
+        });
+    }
+    return result;
 }
 
 function asToolContent(value: unknown): ToolCallContentItem[] {
@@ -53,10 +96,28 @@ export const useAgentSession = (projectId: string) => {
     const [selectedAgentId, setSelectedAgentId] = useState<string>('opencode');
     const [sessionId, setSessionId] = useState<string | null>(null);
     const [agentName, setAgentName] = useState<string>('OpenCode');
+    const [configOptions, setConfigOptions] = useState<AgentConfigOption[]>([]);
     const [items, setItems] = useState<AgentChatItem[]>([]);
     const [isBusy, setIsBusy] = useState(false);
 
     const agentsQuery = $api.useQuery('get', '/api/agents');
+    const activeAgentAvailable = (agentsQuery.data ?? []).some(
+        (agent) => agent.id === selectedAgentId && agent.status === 'available'
+    );
+    const previousSessionsQuery = $api.useQuery(
+        'get',
+        '/api/projects/{project_id}/agents/previous-sessions',
+        {
+            params: {
+                path: { project_id: projectId },
+                query: { agent_id: selectedAgentId },
+            },
+        },
+        {
+            enabled: activeAgentAvailable && sessionId === null,
+        }
+    );
+
     const createSessionMutation = $api.useMutation('post', '/api/projects/{project_id}/agents/sessions');
     const closeSessionMutation = $api.useMutation('delete', '/api/projects/{project_id}/agents/sessions/{session_id}');
 
@@ -108,6 +169,32 @@ export const useAgentSession = (projectId: string) => {
     const handleServerEvent = useCallback(
         (event: AgentServerEventMessage) => {
             const { type, data } = event;
+
+            if (type === 'session_ready') {
+                const options = asConfigOptions(data.config_options);
+                if (options.length > 0) {
+                    setConfigOptions(options);
+                }
+                return;
+            }
+
+            if (type === 'config_options_update') {
+                setConfigOptions(asConfigOptions(data.config_options));
+                return;
+            }
+
+            if (type === 'user_message_chunk') {
+                const text = asString(data.text);
+                if (!text) return;
+                setItems((prev) => {
+                    const last = prev.at(-1);
+                    if (last && last.kind === 'user') {
+                        return [...prev.slice(0, -1), { ...last, text: last.text + text }];
+                    }
+                    return [...prev, { id: `user-${Date.now()}-${prev.length}`, kind: 'user', text }];
+                });
+                return;
+            }
 
             if (type === 'agent_message_chunk') {
                 const text = asString(data.text);
@@ -246,15 +333,19 @@ export const useAgentSession = (projectId: string) => {
     });
 
     const startSession = useCallback(
-        async (agentId = selectedAgentId) => {
+        async (agentId = selectedAgentId, resumeSessionId?: string) => {
             setItems([]);
             setIsBusy(false);
             const created = await createSessionMutation.mutateAsync({
                 params: { path: { project_id: projectId } },
-                body: { agent_id: agentId },
+                body: {
+                    agent_id: agentId,
+                    ...(resumeSessionId ? { resume_session_id: resumeSessionId } : {}),
+                },
             });
             setSelectedAgentId(created.agent_id);
             setAgentName(created.agent_name);
+            setConfigOptions(asConfigOptions(created.config_options));
             setSessionId(created.id);
         },
         [createSessionMutation, projectId, selectedAgentId]
@@ -266,11 +357,19 @@ export const useAgentSession = (projectId: string) => {
         }
         const current = sessionId;
         setSessionId(null);
+        setConfigOptions([]);
         setIsBusy(false);
         await closeSessionMutation.mutateAsync({
             params: { path: { project_id: projectId, session_id: current } },
         });
-    }, [closeSessionMutation, projectId, sessionId]);
+        void queryClient.invalidateQueries({
+            queryKey: [
+                'get',
+                '/api/projects/{project_id}/agents/previous-sessions',
+                { params: { path: { project_id: projectId }, query: { agent_id: selectedAgentId } } },
+            ],
+        });
+    }, [closeSessionMutation, projectId, queryClient, selectedAgentId, sessionId]);
 
     const sendPrompt = useCallback(
         (text: string, context: Record<string, string | undefined> = {}) => {
@@ -317,13 +416,33 @@ export const useAgentSession = (projectId: string) => {
         [readyState, sendJsonMessage, sessionId]
     );
 
+    const setConfigOption = useCallback(
+        (configId: string, value: string) => {
+            if (!sessionId || readyState !== ReadyState.OPEN) {
+                return;
+            }
+            setConfigOptions((prev) =>
+                prev.map((opt) => (opt.id === configId ? { ...opt, current_value: value } : opt))
+            );
+            sendJsonMessage({
+                type: 'set_config_option',
+                config_id: configId,
+                value,
+            });
+        },
+        [readyState, sendJsonMessage, sessionId]
+    );
+
     return {
         agents: agentsQuery.data ?? [],
         isLoadingAgents: agentsQuery.isPending,
+        previousSessions: previousSessionsQuery.data ?? [],
+        isLoadingPreviousSessions: previousSessionsQuery.isPending,
         selectedAgentId,
         setSelectedAgentId,
         sessionId,
         agentName,
+        configOptions,
         items,
         isBusy,
         isStarting: createSessionMutation.isPending,
@@ -334,5 +453,6 @@ export const useAgentSession = (projectId: string) => {
         sendPrompt,
         cancelTurn,
         respondPermission,
+        setConfigOption,
     };
 };

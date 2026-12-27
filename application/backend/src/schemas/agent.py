@@ -25,9 +25,41 @@ class AgentInfo(BaseModel):
 
 
 class CreateAgentSessionRequest(BaseModel):
-    """Request payload to start a new ACP agent session."""
+    """Request payload to start a new ACP agent session or resume a previous one."""
 
     agent_id: str = Field(default="opencode", description="Identifier of the agent to launch.")
+    resume_session_id: str | None = Field(
+        default=None,
+        description="Optional ACP session ID to load/resume instead of starting a fresh session.",
+    )
+
+
+class PreviousAgentSessionInfo(BaseModel):
+    """Summary of a previously saved ACP session that can be resumed."""
+
+    session_id: str
+    agent_id: str
+    title: str | None = None
+    updated_at: str | None = None
+    cwd: str | None = None
+
+
+class AgentConfigOptionChoice(BaseModel):
+    """A selectable value for an ACP session configuration option."""
+
+    value: str
+    name: str
+    description: str | None = None
+
+
+class AgentConfigOption(BaseModel):
+    """A session-level configuration option exposed by an ACP agent (e.g. model, mode, effort)."""
+
+    id: str
+    name: str
+    category: str | None = None
+    current_value: str
+    options: list[AgentConfigOptionChoice] = Field(default_factory=list)
 
 
 class AgentSessionInfo(BaseModel):
@@ -41,6 +73,10 @@ class AgentSessionInfo(BaseModel):
     cwd: str = Field(..., description="Working directory for the session.")
     status: AgentSessionStatus = Field(..., description="Current lifecycle status of the session.")
     created_at: datetime = Field(..., description="UTC timestamp when the session was created.")
+    config_options: list[AgentConfigOption] = Field(
+        default_factory=list,
+        description="Available session configuration options reported by the agent (such as model and mode).",
+    )
 
 
 class PermissionOptionInfo(BaseModel):
@@ -56,6 +92,8 @@ class AgentServerEvent(BaseModel):
 
     type: Literal[
         "session_ready",
+        "config_options_update",
+        "user_message_chunk",
         "agent_message_chunk",
         "agent_thought_chunk",
         "tool_call_start",

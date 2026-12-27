@@ -15,7 +15,13 @@ from pydantic import BaseModel, Field
 
 from api.dependencies import AcpSessionManagerDep, ProjectServiceDep, SettingsDep
 from core.security.ssh_network_exposure import is_loopback_host
-from schemas.agent import AgentInfo, AgentServerEvent, AgentSessionInfo, CreateAgentSessionRequest
+from schemas.agent import (
+    AgentInfo,
+    AgentServerEvent,
+    AgentSessionInfo,
+    CreateAgentSessionRequest,
+    PreviousAgentSessionInfo,
+)
 
 router = APIRouter(tags=["Agents"])
 
@@ -30,6 +36,8 @@ class _ClientPromptMessage(BaseModel):
     text: str | None = None
     request_id: str | None = None
     option_id: str | None = None
+    config_id: str | None = None
+    value: str | None = None
     context: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -61,6 +69,26 @@ async def list_agent_sessions(
     return manager.list_sessions(project_id)
 
 
+@router.get("/api/projects/{project_id}/agents/previous-sessions")
+async def list_previous_agent_sessions(
+    project_id: UUID,
+    manager: AcpSessionManagerDep,
+    project_service: ProjectServiceDep,
+    settings: SettingsDep,
+    agent_id: str = "opencode",
+) -> list[PreviousAgentSessionInfo]:
+    """List previous ACP sessions persisted by the agent for this project workspace."""
+    _ensure_loopback(settings.host)
+    await project_service.get_project_by_id(project_id)
+    try:
+        return await manager.list_previous_sessions(project_id=project_id, agent_id=agent_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.warning("Failed to list previous sessions for agent {}: {}", agent_id, exc)
+        return []
+
+
 @router.post("/api/projects/{project_id}/agents/sessions", status_code=status.HTTP_201_CREATED)
 async def create_agent_session(
     project_id: UUID,
@@ -69,11 +97,15 @@ async def create_agent_session(
     project_service: ProjectServiceDep,
     settings: SettingsDep,
 ) -> AgentSessionInfo:
-    """Spawn a local ACP agent subprocess and initialize a new project-scoped session."""
+    """Spawn a local ACP agent subprocess and initialize or resume a project-scoped session."""
     _ensure_loopback(settings.host)
     await project_service.get_project_by_id(project_id)
     try:
-        session = await manager.create_session(project_id=project_id, agent_id=request.agent_id)
+        session = await manager.create_session(
+            project_id=project_id,
+            agent_id=request.agent_id,
+            resume_session_id=request.resume_session_id,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except FileNotFoundError as exc:
@@ -111,6 +143,35 @@ async def agent_session_ws_doc(project_id: UUID, session_id: str) -> None:
     raise HTTPException(status_code=426, detail="Upgrade Required")
 
 
+async def _handle_client_message(
+    msg: _ClientPromptMessage,
+    session: Any,
+    manager: AcpSessionManagerDep,
+) -> None:
+    if msg.type == "prompt" and msg.text:
+        prompt_text = msg.text
+        if msg.context:
+            context_lines = ", ".join(f"{k}={v}" for k, v in msg.context.items() if v is not None)
+            if context_lines:
+                prompt_text = f"[Studio UI Context: {context_lines}]\n\n{prompt_text}"
+        await manager.send_prompt(session, prompt_text, display_text=msg.text)
+    elif msg.type == "cancel":
+        await manager.cancel_turn(session)
+    elif msg.type == "permission_response" and msg.request_id:
+        session.resolve_permission(msg.request_id, msg.option_id)
+    elif msg.type == "set_config_option" and msg.config_id and msg.value is not None:
+        try:
+            await manager.set_config_option(session, msg.config_id, msg.value)
+        except Exception as exc:
+            logger.warning("Failed to set config option {}={}: {}", msg.config_id, msg.value, exc)
+            session.publish(
+                AgentServerEvent(
+                    type="error",
+                    data={"message": f"Failed to change {msg.config_id}: {exc}"},
+                )
+            )
+
+
 @router.websocket("/api/projects/{project_id}/agents/sessions/{session_id}/ws")
 async def agent_session_websocket(
     websocket: WebSocket,
@@ -135,6 +196,8 @@ async def agent_session_websocket(
     await websocket.send_json(
         AgentServerEvent(type="session_ready", data=session.to_info().model_dump(mode="json")).model_dump(mode="json")
     )
+    for past_event in list(session.history):
+        await websocket.send_json(past_event.model_dump(mode="json"))
 
     async def _send_events() -> None:
         while True:
@@ -144,18 +207,7 @@ async def agent_session_websocket(
     async def _receive_commands() -> None:
         while True:
             raw = await websocket.receive_json()
-            msg = _ClientPromptMessage.model_validate(raw)
-            if msg.type == "prompt" and msg.text:
-                prompt_text = msg.text
-                if msg.context:
-                    context_lines = ", ".join(f"{k}={v}" for k, v in msg.context.items() if v is not None)
-                    if context_lines:
-                        prompt_text = f"[Studio UI Context: {context_lines}]\n\n{prompt_text}"
-                await manager.send_prompt(session, prompt_text)
-            elif msg.type == "cancel":
-                await manager.cancel_turn(session)
-            elif msg.type == "permission_response" and msg.request_id:
-                session.resolve_permission(msg.request_id, msg.option_id)
+            await _handle_client_message(_ClientPromptMessage.model_validate(raw), session, manager)
 
     sender = asyncio.create_task(_send_events())
     try:

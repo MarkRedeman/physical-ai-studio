@@ -3,8 +3,8 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
-    width: 420px;
-    border-left: 1px solid var(--spectrum-global-color-gray-300);
+    width: 100%;
+    min-width: 0;
     background-color: var(--spectrum-global-color-gray-100);
 }
 
@@ -17,6 +17,40 @@
     border-bottom: 1px solid var(--spectrum-global-color-gray-300);
 }
 
+.configBar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spectrum-global-dimension-size-100);
+    padding: var(--spectrum-global-dimension-size-100) var(--spectrum-global-dimension-size-150);
+    border-bottom: 1px solid var(--spectrum-global-color-gray-300);
+    background-color: var(--spectrum-global-color-gray-75);
+}
+
+.configField {
+    display: flex;
+    align-items: center;
+    gap: var(--spectrum-global-dimension-size-75);
+    min-width: 0;
+    font-size: 0.82rem;
+}
+
+.configLabel {
+    opacity: 0.75;
+    white-space: nowrap;
+}
+
+.configSelect {
+    max-width: 240px;
+    padding: 0.25rem 0.45rem;
+    border-radius: var(--spectrum-alias-border-radius-small);
+    border: 1px solid var(--spectrum-global-color-gray-400);
+    background-color: var(--spectrum-global-color-gray-50);
+    color: inherit;
+    font: inherit;
+    font-size: 0.82rem;
+}
+
 .messages {
     flex: 1;
     min-height: 0;
@@ -25,6 +59,42 @@
     display: flex;
     flex-direction: column;
     gap: var(--spectrum-global-dimension-size-150);
+}
+
+.previousSessions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spectrum-global-dimension-size-100);
+    margin-top: var(--spectrum-global-dimension-size-100);
+}
+
+.previousSessionRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spectrum-global-dimension-size-100);
+    padding: var(--spectrum-global-dimension-size-100);
+    border-radius: var(--spectrum-alias-border-radius-small);
+    border: 1px solid var(--spectrum-global-color-gray-300);
+    background-color: var(--spectrum-global-color-gray-75);
+}
+
+.previousSessionMeta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.previousSessionTitle {
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.previousSessionDate {
+    font-size: 0.78rem;
+    opacity: 0.7;
 }
 
 .userBubble {

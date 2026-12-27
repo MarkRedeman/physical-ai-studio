@@ -32,35 +32,91 @@ _MOCK_ACP_AGENT_SCRIPT = textwrap.dedent(
         FileEditToolCallContent,
         Implementation,
         InitializeResponse,
+        ListSessionsResponse,
+        LoadSessionResponse,
         McpCapabilities,
         NewSessionResponse,
         PermissionOption,
         PromptResponse,
+        SessionCapabilities,
+        SessionConfigOptionSelect,
+        SessionConfigSelectOption,
+        SessionInfo,
+        SessionListCapabilities,
+        SetSessionConfigOptionResponse,
         TextContentBlock,
         ToolCallProgress,
         ToolCallStart,
         ToolCallUpdate,
+        UserMessageChunk,
     )
 
 
     class MockAgent(acp.Agent):
         def __init__(self) -> None:
             self._conn = None
+            self._model = "model-a"
 
         def on_connect(self, conn) -> None:
             self._conn = conn
+
+        def _config_options(self):
+            return [
+                SessionConfigOptionSelect(
+                    id="model",
+                    name="Model",
+                    category="model",
+                    type="select",
+                    current_value=self._model,
+                    options=[
+                        SessionConfigSelectOption(value="model-a", name="Model A"),
+                        SessionConfigSelectOption(value="model-b", name="Model B"),
+                    ],
+                )
+            ]
 
         async def initialize(self, protocol_version: int, **kwargs):
             return InitializeResponse(
                 protocol_version=protocol_version,
                 agent_capabilities=AgentCapabilities(
+                    load_session=True,
                     mcp_capabilities=McpCapabilities(http=True),
+                    session_capabilities=SessionCapabilities(list=SessionListCapabilities()),
                 ),
                 agent_info=Implementation(name="MockACP", version="0.1.0"),
             )
 
+        async def list_sessions(self, cwd=None, **kwargs):
+            return ListSessionsResponse(
+                sessions=[
+                    SessionInfo(session_id="prev-sess-1", cwd=cwd or "/tmp", title="Camera debug"),
+                ]
+            )
+
         async def new_session(self, cwd: str, mcp_servers=None, **kwargs):
-            return NewSessionResponse(session_id="mock-sess-1")
+            return NewSessionResponse(session_id="mock-sess-1", config_options=self._config_options())
+
+        async def load_session(self, cwd: str, session_id: str, mcp_servers=None, **kwargs):
+            await self._conn.session_update(
+                session_id=session_id,
+                update=UserMessageChunk(
+                    session_update="user_message_chunk",
+                    content=TextContentBlock(type="text", text="Previous question"),
+                ),
+            )
+            await self._conn.session_update(
+                session_id=session_id,
+                update=AgentMessageChunk(
+                    session_update="agent_message_chunk",
+                    content=TextContentBlock(type="text", text="Previous answer"),
+                ),
+            )
+            return LoadSessionResponse(config_options=self._config_options())
+
+        async def set_config_option(self, config_id: str, session_id: str, value, **kwargs):
+            if config_id == "model" and isinstance(value, str):
+                self._model = value
+            return SetSessionConfigOptionResponse(config_options=self._config_options())
 
         async def prompt(self, prompt, session_id: str, **kwargs):
             text = prompt[0].text if prompt else ""
@@ -192,6 +248,28 @@ async def test_acp_session_manager_prompt_and_permission_roundtrip(tmp_path: Pat
             }
         ]
         assert "".join(message_chunks) == "Echo(allow): check my robots"
+
+        # Model inspection & switching via config_options
+        assert session.config_options[0].id == "model"
+        assert session.config_options[0].current_value == "model-a"
+        updated_opts = await manager.set_config_option(session, "model", "model-b")
+        assert updated_opts[0].current_value == "model-b"
+
+        # Listing and resuming previous sessions
+        prev = await manager.list_previous_sessions(project_id=project_id, agent_id="mock")
+        assert len(prev) == 1
+        assert prev[0].session_id == "prev-sess-1"
+        assert prev[0].title == "Camera debug"
+
+        resumed = await manager.create_session(
+            project_id=project_id,
+            agent_id="mock",
+            resume_session_id="prev-sess-1",
+        )
+        assert resumed.acp_session_id == "prev-sess-1"
+        assert [e.type for e in resumed.history] == ["user_message_chunk", "agent_message_chunk"]
+        assert resumed.history[0].data["text"] == "Previous question"
+        assert resumed.history[1].data["text"] == "Previous answer"
     finally:
         await manager.shutdown()
 

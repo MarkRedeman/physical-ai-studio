@@ -1,0 +1,28 @@
+.panelGroup {
+    height: 100%;
+    min-height: 0;
+    width: 100%;
+}
+
+.mainPanel,
+.agentPanel {
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+}
+
+.separator {
+    width: 4px;
+    background-color: var(--spectrum-global-color-gray-300);
+    cursor: col-resize;
+}
+
+.separator[data-separator='hover'],
+.separator[data-separator='active'],
+.separator[data-separator='focus'] {
+    background-color: var(--energy-blue);
+}
+
+.separator:focus-visible {
+    outline: none;
+}

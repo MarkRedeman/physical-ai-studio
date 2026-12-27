@@ -22,6 +22,7 @@ from acp.schema import (
     AgentMessageChunk,
     AgentThoughtChunk,
     AllowedOutcome,
+    ConfigOptionUpdate,
     ContentToolCallContent,
     DeniedOutcome,
     FileEditToolCallContent,
@@ -34,12 +35,21 @@ from acp.schema import (
     ToolCallProgress,
     ToolCallStart,
     ToolCallUpdate,
+    UserMessageChunk,
 )
 from loguru import logger
 
 from agents.mcp_server import StudioMcpContext
 from agents.registry import AgentDefinition, AgentRegistry
-from schemas.agent import AgentInfo, AgentServerEvent, AgentSessionInfo, AgentSessionStatus
+from schemas.agent import (
+    AgentConfigOption,
+    AgentConfigOptionChoice,
+    AgentInfo,
+    AgentServerEvent,
+    AgentSessionInfo,
+    AgentSessionStatus,
+    PreviousAgentSessionInfo,
+)
 from settings import Settings, get_settings
 
 _WORKSPACE_AGENTS_MD = """# Physical AI Studio Project Workspace
@@ -87,6 +97,60 @@ def _serialize_tool_content(content: list[Any] | None) -> list[dict[str, Any]]:
     return serialized
 
 
+def _normalize_config_options(raw_options: list[Any] | None) -> list[AgentConfigOption]:
+    """Convert ACP SessionConfigOption entries (flat or grouped) into Studio's schema."""
+    if not raw_options:
+        return []
+    result: list[AgentConfigOption] = []
+    for raw in raw_options:
+        item = raw.model_dump(exclude_none=True) if hasattr(raw, "model_dump") else raw
+        if not isinstance(item, dict):
+            continue
+        opt_id = item.get("id")
+        name = item.get("name")
+        current_value = item.get("current_value")
+        if not isinstance(opt_id, str) or not isinstance(name, str) or not isinstance(current_value, str):
+            continue
+
+        choices: list[AgentConfigOptionChoice] = []
+        for entry in item.get("options", []):
+            if not isinstance(entry, dict):
+                continue
+            if "options" in entry and isinstance(entry["options"], list):
+                group_name = entry.get("name")
+                for sub in entry["options"]:
+                    if isinstance(sub, dict) and isinstance(sub.get("value"), str) and isinstance(sub.get("name"), str):
+                        label = f"{group_name} / {sub['name']}" if isinstance(group_name, str) else sub["name"]
+                        choices.append(
+                            AgentConfigOptionChoice(
+                                value=sub["value"],
+                                name=label,
+                                description=sub.get("description") if isinstance(sub.get("description"), str) else None,
+                            )
+                        )
+            elif isinstance(entry.get("value"), str) and isinstance(entry.get("name"), str):
+                choices.append(
+                    AgentConfigOptionChoice(
+                        value=entry["value"],
+                        name=entry["name"],
+                        description=entry.get("description") if isinstance(entry.get("description"), str) else None,
+                    )
+                )
+
+        if choices:
+            category = item.get("category")
+            result.append(
+                AgentConfigOption(
+                    id=opt_id,
+                    name=name,
+                    category=category if isinstance(category, str) else None,
+                    current_value=current_value,
+                    options=choices,
+                )
+            )
+    return result
+
+
 class _StudioAcpClient:
     """ACP Client callbacks forwarding notifications and permission requests to a ManagedAgentSession."""
 
@@ -101,7 +165,11 @@ class _StudioAcpClient:
         session = self.session
         if session is None:
             return
-        if isinstance(update, AgentMessageChunk):
+        if isinstance(update, UserMessageChunk):
+            text = _extract_text(update.content)
+            if text:
+                session.publish(AgentServerEvent(type="user_message_chunk", data={"text": text}))
+        elif isinstance(update, AgentMessageChunk):
             text = _extract_text(update.content)
             if text:
                 session.publish(AgentServerEvent(type="agent_message_chunk", data={"text": text}))
@@ -123,6 +191,15 @@ class _StudioAcpClient:
                         "raw_output": update.raw_output,
                         "content": _serialize_tool_content(update.content),
                     },
+                )
+            )
+        elif isinstance(update, ConfigOptionUpdate):
+            normalized = _normalize_config_options(update.config_options)
+            session.config_options = normalized
+            session.publish(
+                AgentServerEvent(
+                    type="config_options_update",
+                    data={"config_options": [opt.model_dump(mode="json") for opt in normalized]},
                 )
             )
         elif isinstance(update, ToolCallProgress):
@@ -197,9 +274,21 @@ class ManagedAgentSession:
     exit_stack: AsyncExitStack
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     status: AgentSessionStatus = "ready"
+    config_options: list[AgentConfigOption] = field(default_factory=list)
+    history: list[AgentServerEvent] = field(default_factory=list)
     subscribers: set[asyncio.Queue[AgentServerEvent]] = field(default_factory=set)
     pending_permissions: dict[str, asyncio.Future[RequestPermissionResponse]] = field(default_factory=dict)
     active_prompt_task: asyncio.Task[None] | None = None
+
+    _HISTORY_EVENT_TYPES = frozenset(
+        {
+            "user_message_chunk",
+            "agent_message_chunk",
+            "agent_thought_chunk",
+            "tool_call_start",
+            "tool_call_progress",
+        }
+    )
 
     def to_info(self) -> AgentSessionInfo:
         return AgentSessionInfo(
@@ -211,6 +300,7 @@ class ManagedAgentSession:
             cwd=str(self.cwd),
             status=self.status,
             created_at=self.created_at,
+            config_options=self.config_options,
         )
 
     def subscribe(self) -> asyncio.Queue[AgentServerEvent]:
@@ -221,7 +311,9 @@ class ManagedAgentSession:
     def unsubscribe(self, queue: asyncio.Queue[AgentServerEvent]) -> None:
         self.subscribers.discard(queue)
 
-    def publish(self, event: AgentServerEvent) -> None:
+    def publish(self, event: AgentServerEvent, *, record: bool = True) -> None:
+        if record and event.type in self._HISTORY_EVENT_TYPES:
+            self.history.append(event)
         for queue in list(self.subscribers):
             queue.put_nowait(event)
 
@@ -297,7 +389,67 @@ class AcpSessionManager:
             return self._mcp_base_url
         return f"http://127.0.0.1:{self._settings.port}/api/mcp/"
 
-    async def create_session(self, project_id: UUID, agent_id: str = "opencode") -> ManagedAgentSession:
+    async def list_previous_sessions(
+        self,
+        project_id: UUID,
+        agent_id: str = "opencode",
+    ) -> list[PreviousAgentSessionInfo]:
+        """Query the ACP agent for previous sessions in this project's workspace."""
+        definition = self._registry.get(agent_id)
+        if definition is None:
+            raise ValueError(f"Unknown agent '{agent_id}'.")
+
+        workspace = self._prepare_workspace(project_id)
+
+        # Reuse an already-running session connection for this project & agent if available.
+        for active in self._sessions.values():
+            if active.project_id == project_id and active.definition.id == agent_id:
+                try:
+                    resp = await active.conn.list_sessions(cwd=str(workspace))
+                    return self._format_previous_sessions(agent_id, resp.sessions)
+                except Exception as exc:
+                    logger.debug("Active session list_sessions failed: {}", exc)
+                    return []
+
+        binary_path = self._registry.resolve_binary(definition)
+        if binary_path is None:
+            return []
+
+        async with acp.spawn_agent_process(
+            _StudioAcpClient(),  # type: ignore[arg-type]
+            binary_path,
+            *definition.args,
+            cwd=str(workspace),
+        ) as (conn, _proc):
+            init_resp = await conn.initialize(
+                protocol_version=acp.PROTOCOL_VERSION,
+                client_info=Implementation(name="physicalai-studio", version=self._settings.version),
+            )
+            session_caps = init_resp.agent_capabilities.session_capabilities if init_resp.agent_capabilities else None
+            if session_caps is None or getattr(session_caps, "list", None) is None:
+                return []
+            resp = await conn.list_sessions(cwd=str(workspace))
+            return self._format_previous_sessions(agent_id, resp.sessions)
+
+    @staticmethod
+    def _format_previous_sessions(agent_id: str, sessions: list[Any]) -> list[PreviousAgentSessionInfo]:
+        return [
+            PreviousAgentSessionInfo(
+                session_id=s.session_id,
+                agent_id=agent_id,
+                title=getattr(s, "title", None),
+                updated_at=getattr(s, "updated_at", None),
+                cwd=getattr(s, "cwd", None),
+            )
+            for s in sessions
+        ]
+
+    async def create_session(
+        self,
+        project_id: UUID,
+        agent_id: str = "opencode",
+        resume_session_id: str | None = None,
+    ) -> ManagedAgentSession:
         definition = self._registry.get(agent_id)
         if definition is None:
             raise ValueError(f"Unknown agent '{agent_id}'.")
@@ -312,7 +464,6 @@ class AcpSessionManager:
         self._tokens[mcp_token] = StudioMcpContext(project_id=project_id, session_id=session_id)
 
         exit_stack = AsyncExitStack()
-        placeholder: ManagedAgentSession | None = None
 
         try:
             acp_client = _StudioAcpClient()
@@ -347,7 +498,6 @@ class AcpSessionManager:
                     definition.id,
                 )
 
-            new_sess_resp = await conn.new_session(cwd=str(workspace), mcp_servers=mcp_servers)
             agent_name = (
                 init_resp.agent_info.name
                 if init_resp.agent_info and init_resp.agent_info.name
@@ -359,18 +509,46 @@ class AcpSessionManager:
                 project_id=project_id,
                 definition=definition,
                 agent_name=agent_name,
-                acp_session_id=new_sess_resp.session_id,
+                acp_session_id=resume_session_id or "",
                 cwd=workspace,
                 mcp_token=mcp_token,
                 conn=conn,
                 exit_stack=exit_stack,
             )
+            # Attach before load_session so replayed session/update events are captured in history.
             acp_client.session = placeholder
+
+            if resume_session_id:
+                session_caps = agent_caps.session_capabilities if agent_caps else None
+                if agent_caps and agent_caps.load_session:
+                    loaded = await conn.load_session(
+                        cwd=str(workspace),
+                        session_id=resume_session_id,
+                        mcp_servers=mcp_servers,
+                    )
+                    placeholder.acp_session_id = resume_session_id
+                    placeholder.config_options = _normalize_config_options(getattr(loaded, "config_options", None))
+                elif session_caps and getattr(session_caps, "resume", None) is not None:
+                    resumed = await conn.resume_session(
+                        session_id=resume_session_id,
+                        cwd=str(workspace),
+                        mcp_servers=mcp_servers,
+                    )
+                    placeholder.acp_session_id = resume_session_id
+                    placeholder.config_options = _normalize_config_options(getattr(resumed, "config_options", None))
+                else:
+                    raise ValueError(f"Agent '{definition.id}' does not support loading or resuming sessions.")
+            else:
+                new_sess_resp = await conn.new_session(cwd=str(workspace), mcp_servers=mcp_servers)
+                placeholder.acp_session_id = new_sess_resp.session_id
+                placeholder.config_options = _normalize_config_options(getattr(new_sess_resp, "config_options", None))
+
             self._sessions[session_id] = placeholder
             logger.info(
-                "Started ACP session {} ({}) for project {} in {}",
+                "Started ACP session {} ({}, acp_session_id={}) for project {} in {}",
                 session_id,
                 agent_name,
+                placeholder.acp_session_id,
                 project_id,
                 workspace,
             )
@@ -380,11 +558,14 @@ class AcpSessionManager:
             await exit_stack.aclose()
             raise
 
-    async def send_prompt(self, session: ManagedAgentSession, text: str) -> None:
+    async def send_prompt(self, session: ManagedAgentSession, text: str, *, display_text: str | None = None) -> None:
         """Start a prompt turn asynchronously on *session*."""
         if session.active_prompt_task is not None and not session.active_prompt_task.done():
             session.publish(AgentServerEvent(type="error", data={"message": "Agent is already processing a prompt."}))
             return
+
+        shown_text = display_text if display_text is not None else text
+        session.history.append(AgentServerEvent(type="user_message_chunk", data={"text": shown_text}))
 
         async def _run_turn() -> None:
             session.status = "busy"
@@ -405,6 +586,34 @@ class AcpSessionManager:
                 session.publish(AgentServerEvent(type="error", data={"message": str(exc)}))
 
         session.active_prompt_task = asyncio.create_task(_run_turn())
+
+    async def set_config_option(
+        self,
+        session: ManagedAgentSession,
+        config_id: str,
+        value: str,
+    ) -> list[AgentConfigOption]:
+        """Update a session configuration option (such as model or mode) on the ACP agent."""
+        response = await session.conn.set_config_option(
+            config_id=config_id,
+            session_id=session.acp_session_id,
+            value=value,
+        )
+        updated = _normalize_config_options(getattr(response, "config_options", None))
+        if updated:
+            session.config_options = updated
+        else:
+            session.config_options = [
+                opt.model_copy(update={"current_value": value}) if opt.id == config_id else opt
+                for opt in session.config_options
+            ]
+        session.publish(
+            AgentServerEvent(
+                type="config_options_update",
+                data={"config_options": [opt.model_dump(mode="json") for opt in session.config_options]},
+            )
+        )
+        return session.config_options
 
     async def cancel_turn(self, session: ManagedAgentSession) -> None:
         """Cancel an in-flight prompt turn on *session*."""
