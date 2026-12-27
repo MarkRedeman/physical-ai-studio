@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from starlette.types import ASGIApp, Receive, Scope, Send
 
     from runtime_session.registry import RuntimeSessionRegistry
+    from services.simulation_manager import SimulationManager
 
 
 @dataclass(frozen=True, slots=True)
@@ -523,6 +524,7 @@ def create_studio_mcp_server(
     *,
     camera_claim_registry: CameraClaimRegistry | None = None,
     runtime_session_registry: RuntimeSessionRegistry | None = None,
+    simulation_manager: SimulationManager | None = None,
     on_invalidate: InvalidateCallback | None = None,
     settings: Settings | None = None,
 ) -> MCPServer:
@@ -532,7 +534,7 @@ def create_studio_mcp_server(
         name="physicalai-studio",
         instructions=(
             "Tools for inspecting, diagnosing, and configuring the active Physical AI Studio project "
-            "(robots, cameras, environments, local hardware, and logs)."
+            "(robots, cameras, environments, local hardware, datasets, models, and logs)."
         ),
     )
     _register_diagnostic_tools(mcp, camera_claim_registry=camera_claim_registry, settings=resolved_settings)
@@ -541,7 +543,12 @@ def create_studio_mcp_server(
     _register_usb_doctor_tool(mcp)
     _register_setup_tools(mcp, on_invalidate=on_invalidate)
     _register_update_tools(mcp, on_invalidate=on_invalidate)
-    register_analysis_tools(mcp, require_ctx=_require_ctx)
+    register_analysis_tools(
+        mcp,
+        require_ctx=_require_ctx,
+        runtime_session_registry=runtime_session_registry,
+        simulation_manager=simulation_manager,
+    )
     return mcp
 
 

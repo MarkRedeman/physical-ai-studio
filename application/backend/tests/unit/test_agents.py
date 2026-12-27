@@ -386,6 +386,10 @@ async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
             "diagnose_robot_connection",
             "diagnose_camera_connection",
             "diagnose_usb_connections",
+            "collect_usb_inventory",
+            "get_system_hardware",
+            "get_live_sessions",
+            "list_policies",
             "get_recent_logs",
             "create_robot",
             "create_camera",
@@ -430,6 +434,35 @@ async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
         assert doctor_result["supported"] is True
         assert "USB connection diagnostics" in doctor_result["rendered"]
         assert "findings" in doctor_result["report"]
+
+        inv_resp = await client.post(
+            "/",
+            headers=auth_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "collect_usb_inventory", "arguments": {}},
+            },
+        )
+        assert inv_resp.status_code == 200
+        assert inv_resp.json()["result"]["structuredContent"]["supported"] is True
+
+        hw_resp = await client.post(
+            "/",
+            headers=auth_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {"name": "get_system_hardware", "arguments": {}},
+            },
+        )
+        assert hw_resp.status_code == 200
+        hw_result = hw_resp.json()["result"]["structuredContent"]
+        assert "inference_devices" in hw_result
+        assert "training_devices" in hw_result
+        assert "video_recording_presets" in hw_result
 
         # Verify mcp_cli helper works against the same authenticated MCP endpoint
         from agents.mcp_cli import call_mcp_tool, list_mcp_tools

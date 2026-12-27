@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
+import dataclasses
 import json
 import math
 from pathlib import Path
@@ -15,12 +17,15 @@ from uuid import UUID
 import numpy as np
 import pyarrow.parquet as pq
 import yaml
+from loguru import logger
 
 from db import get_async_db_session_ctx
 from services.dataset_service import DatasetService
 from services.job_service import JobService
 from services.model_metrics_service import ModelMetricsService
 from services.model_service import ModelService
+from services.system_service import SystemService
+from training.policy_catalog import available_policy_classes, missing_policy_dependencies, policy_catalog
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -28,6 +33,8 @@ if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer
 
     from agents.mcp_server import StudioMcpContext
+    from runtime_session.registry import RuntimeSessionRegistry
+    from services.simulation_manager import SimulationManager
 
 
 def _read_json_if_exists(path: Path) -> Any:
@@ -290,11 +297,83 @@ def _register_model_analysis_tools(
         return [job.model_dump(mode="json") for job in jobs[:clamped]]
 
 
+def _register_system_and_catalog_tools(
+    mcp: MCPServer,
+    *,
+    runtime_session_registry: RuntimeSessionRegistry | None,
+    simulation_manager: SimulationManager | None,
+) -> None:
+    @mcp.tool()
+    async def collect_usb_inventory() -> dict[str, Any]:
+        """Collect raw Linux USB topology, endpoints, and by-path/by-id aliases via `physicalai.diagnostics`."""
+        from physicalai.diagnostics import collect_inventory
+
+        try:
+            inventory = await asyncio.to_thread(collect_inventory)
+        except NotImplementedError as exc:
+            return {"supported": False, "error": str(exc)}
+
+        serialized = json.loads(json.dumps(dataclasses.asdict(inventory), default=str))
+        return {"supported": True, "inventory": serialized}
+
+    @mcp.tool()
+    async def get_system_hardware() -> dict[str, Any]:
+        """Return available inference devices (Torch/OpenVINO), training devices, and verified video encoders."""
+        inference_devices = await asyncio.to_thread(SystemService.get_inference_devices)
+        training_devices = await asyncio.to_thread(SystemService.get_training_devices)
+        video_presets = await asyncio.to_thread(SystemService.get_video_recording_presets)
+        return {
+            "inference_devices": [d.model_dump(mode="json") for d in inference_devices],
+            "training_devices": [d.model_dump(mode="json") for d in training_devices],
+            "video_recording_presets": video_presets.model_dump(mode="json"),
+        }
+
+    @mcp.tool()
+    async def get_live_sessions() -> dict[str, Any]:
+        """Inspect currently active runtime sessions (teleop/recording/inference) and running simulation status."""
+        sessions_data: list[dict[str, Any]] = []
+        if runtime_session_registry is not None:
+            for sess in runtime_session_registry.sessions():
+                sessions_data.append(
+                    {
+                        "id": sess.id,
+                        "project_id": str(getattr(sess, "project_id", "")),
+                    }
+                )
+
+        simulation_data: dict[str, Any] | None = None
+        if simulation_manager is not None:
+            simulation_data = {
+                "state": simulation_manager.state().model_dump(mode="json"),
+                "recent_logs": simulation_manager.logs()[-40:],
+            }
+
+        return {
+            "runtime_sessions": sessions_data,
+            "simulation": simulation_data,
+        }
+
+    @mcp.tool()
+    async def list_policies() -> list[dict[str, Any]]:
+        """List available policy families and their supported export backends for local training."""
+        catalog = await asyncio.to_thread(
+            lambda: policy_catalog(available_policy_classes(missing_policy_dependencies, logger.warning))
+        )
+        return [p.model_dump(mode="json") for p in catalog.available]
+
+
 def register_analysis_tools(
     mcp: MCPServer,
     *,
     require_ctx: Callable[[], StudioMcpContext],
+    runtime_session_registry: RuntimeSessionRegistry | None = None,
+    simulation_manager: SimulationManager | None = None,
 ) -> None:
-    """Register all read-only dataset, model, and job analysis tools on *mcp*."""
+    """Register all read-only dataset, model, job, system, and catalog analysis tools on *mcp*."""
     _register_dataset_analysis_tools(mcp, require_ctx=require_ctx)
     _register_model_analysis_tools(mcp, require_ctx=require_ctx)
+    _register_system_and_catalog_tools(
+        mcp,
+        runtime_session_registry=runtime_session_registry,
+        simulation_manager=simulation_manager,
+    )
