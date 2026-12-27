@@ -263,6 +263,10 @@ async def test_acp_session_manager_prompt_and_permission_roundtrip(tmp_path: Pat
         assert session.agent_name == "MockACP"
         assert session.acp_session_id == "mock-sess-1"
         assert (session.cwd / "AGENTS.md").is_file()
+        assert "$STUDIO_MCP_CLI" in (session.cwd / "AGENTS.md").read_text(encoding="utf-8")
+        pi_mcp = (session.cwd / ".pi" / "mcp.json").read_text(encoding="utf-8")
+        assert "${STUDIO_MCP_TOKEN}" in pi_mcp
+        assert session.mcp_token not in pi_mcp
         assert manager.resolve_mcp_token(session.mcp_token) == StudioMcpContext(
             project_id=project_id,
             session_id=session.id,
@@ -398,3 +402,21 @@ async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
         assert logs_resp.status_code == 200
         body = logs_resp.json()["result"]
         assert "ERROR camera busy" in str(body)
+
+        # Verify mcp_cli helper works against the same authenticated MCP endpoint
+        from agents.mcp_cli import call_mcp_tool, list_mcp_tools
+
+        sync_client = httpx.Client(
+            transport=httpx.MockTransport(
+                lambda req: httpx.Response(
+                    200,
+                    json={"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "get_project_overview"}]}},
+                )
+            )
+        )
+        listed = list_mcp_tools("http://127.0.0.1:7860/api/mcp/", valid_token, client=sync_client)
+        assert [t["name"] for t in listed] == ["get_project_overview"]
+        call_result = call_mcp_tool(
+            "http://127.0.0.1:7860/api/mcp/", valid_token, "get_project_overview", {}, client=sync_client
+        )
+        assert "tools" in call_result

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
+import os
 import secrets
 import sys
 from contextlib import AsyncExitStack
@@ -63,6 +65,17 @@ You are connected to Physical AI Studio via the `physicalai-studio` MCP server.
 - Inspect the active project (`get_project_overview`, `list_robot_catalog`, `list_camera_catalog`).
 - Diagnose local hardware and connection issues (`discover_cameras`, `discover_serial_ports`, `get_recent_logs`).
 - Configure robots, cameras, and environments (`create_robot`, `create_camera`, `create_environment`).
+
+## Fallback CLI Access (when native MCP tools are not exposed by your harness)
+If the `physicalai-studio` MCP tools do not appear as native tools in your session
+(for example in `pi-acp`), invoke them via shell using `$STUDIO_MCP_CLI`:
+
+```bash
+$STUDIO_MCP_CLI list
+$STUDIO_MCP_CLI call get_project_overview '{}'
+$STUDIO_MCP_CLI call discover_cameras '{"include_in_use": true}'
+$STUDIO_MCP_CLI call discover_serial_ports '{}'
+```
 
 ## Guidelines
 - Always inspect existing project state and hardware before proposing or creating new entities.
@@ -383,9 +396,34 @@ class AcpSessionManager:
         workspace = self._settings.storage_dir / "projects" / str(project_id) / "workspace"
         workspace.mkdir(parents=True, exist_ok=True)
         agents_md = workspace / "AGENTS.md"
-        if not agents_md.exists():
+        if not agents_md.exists() or agents_md.read_text(encoding="utf-8").startswith(
+            "# Physical AI Studio Project Workspace"
+        ):
             agents_md.write_text(_WORKSPACE_AGENTS_MD, encoding="utf-8")
+
+        # Write project-local Pi MCP config referencing ${STUDIO_MCP_TOKEN} (never persists secrets).
+        pi_dir = workspace / ".pi"
+        pi_dir.mkdir(exist_ok=True)
+        pi_mcp_path = pi_dir / "mcp.json"
+        pi_mcp_config = {
+            "mcpServers": {
+                "physicalai-studio": {
+                    "url": self._resolve_mcp_url(),
+                    "headers": {"Authorization": "Bearer ${STUDIO_MCP_TOKEN}"},
+                    "exposure": "direct",
+                }
+            }
+        }
+        pi_mcp_path.write_text(json.dumps(pi_mcp_config, indent=2) + "\n", encoding="utf-8")
         return workspace
+
+    def _build_agent_env(self, mcp_token: str) -> dict[str, str]:
+        return {
+            **os.environ,
+            "STUDIO_MCP_URL": self._resolve_mcp_url(),
+            "STUDIO_MCP_TOKEN": mcp_token,
+            "STUDIO_MCP_CLI": f"{sys.executable} -m agents.mcp_cli",
+        }
 
     def _resolve_mcp_url(self) -> str:
         if self._mcp_base_url is not None:
@@ -546,6 +584,7 @@ class AcpSessionManager:
                     binary_path,
                     *launch_args,
                     cwd=str(workspace),
+                    env=self._build_agent_env(mcp_token),
                 )
             )
 
