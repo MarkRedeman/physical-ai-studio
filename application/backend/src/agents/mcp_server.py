@@ -18,6 +18,7 @@ from mcp.server.mcpserver import MCPServer
 from serial.tools import list_ports
 from starlette.responses import JSONResponse
 
+from agents.mcp_tools_analysis import register_analysis_tools
 from api.camera_catalog import discover_cameras as probe_catalog_cameras
 from db import get_async_db_session_ctx
 from plugins.catalog_registry import get_camera_catalog_registry, get_robot_catalog_registry
@@ -512,6 +513,7 @@ def create_studio_mcp_server(
     _register_camera_diagnostic_tool(mcp, camera_claim_registry=camera_claim_registry)
     _register_setup_tools(mcp, on_invalidate=on_invalidate)
     _register_update_tools(mcp, on_invalidate=on_invalidate)
+    register_analysis_tools(mcp, require_ctx=_require_ctx)
     return mcp
 
 

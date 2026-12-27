@@ -63,8 +63,12 @@ You are connected to Physical AI Studio via the `physicalai-studio` MCP server.
 
 ## Available Capabilities
 - Inspect the active project (`get_project_overview`, `list_robot_catalog`, `list_camera_catalog`).
-- Diagnose local hardware and connection issues (`discover_cameras`, `discover_serial_ports`, `get_recent_logs`).
-- Configure robots, cameras, and environments (`create_robot`, `create_camera`, `create_environment`).
+- Diagnose hardware and connections (`discover_cameras`, `discover_serial_ports`,
+  `diagnose_robot_connection`, `diagnose_camera_connection`, `get_recent_logs`).
+- Configure and update entities (`create_robot`, `update_robot`, `create_camera`,
+  `update_camera`, `create_environment`, `update_environment`).
+- Analyze datasets, models, metrics, and jobs (`list_datasets`, `get_dataset_summary`,
+  `inspect_episode`, `list_models`, `get_training_metrics`, `list_project_jobs`).
 
 ## Fallback CLI Access (when native MCP tools are not exposed by your harness)
 If the `physicalai-studio` MCP tools do not appear as native tools in your session

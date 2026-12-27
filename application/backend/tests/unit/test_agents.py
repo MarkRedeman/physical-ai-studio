@@ -392,6 +392,12 @@ async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
             "update_robot",
             "update_camera",
             "update_environment",
+            "list_datasets",
+            "get_dataset_summary",
+            "inspect_episode",
+            "list_models",
+            "get_training_metrics",
+            "list_project_jobs",
         }.issubset(tool_names)
 
         logs_resp = await client.post(
@@ -578,3 +584,46 @@ async def test_builtin_studio_assistant_end_to_end(tmp_path: Path, monkeypatch: 
     finally:
         await manager.shutdown()
         server.shutdown()
+
+
+def test_dataset_and_model_analysis_helpers(tmp_path: Path) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from agents.mcp_tools_analysis import analyze_episode_parquet, summarize_metrics_csv
+
+    # Build a tiny synthetic LeRobot parquet file with 2 episodes and a static streak in ep 0
+    data_dir = tmp_path / "dataset" / "data" / "chunk-000"
+    data_dir.mkdir(parents=True)
+    table = pa.table(
+        {
+            "episode_index": [0, 0, 0, 0, 1],
+            "observation.state": [[0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.5, 1.5], [2.0, 3.0]],
+            "action": [[0.1, 1.1], [0.1, 1.1], [0.2, 1.2], [0.6, 1.6], [2.1, 3.1]],
+        }
+    )
+    pq.write_table(table, data_dir / "episode_000000.parquet")
+
+    ep0 = analyze_episode_parquet(tmp_path / "dataset", episode_index=0, fps=30.0)
+    assert ep0["found"] is True
+    assert ep0["frame_count"] == 4
+    assert ep0["stats"]["observation.state"]["dims"] == 2
+    assert ep0["stats"]["observation.state"]["max_static_frame_streak"] == 2
+    assert ep0["stats"]["observation.state"]["non_finite_count"] == 0
+
+    missing = analyze_episode_parquet(tmp_path / "dataset", episode_index=99, fps=30.0)
+    assert missing["found"] is False
+
+    # Build a synthetic Lightning metrics.csv
+    metrics_csv = tmp_path / "metrics.csv"
+    metrics_csv.write_text(
+        "step,train_loss,val_loss\n0,1.5,1.6\n10,0.9,1.0\n20,0.4,0.5\n",
+        encoding="utf-8",
+    )
+    summary = summarize_metrics_csv(metrics_csv, max_points=2)
+    assert summary["exists"] is True
+    assert summary["row_count"] == 3
+    assert summary["summary"]["train_loss"]["first"] == 1.5
+    assert summary["summary"]["train_loss"]["last"] == 0.4
+    assert summary["summary"]["val_loss"]["min"] == 0.5
+    assert len(summary["samples"]) == 2
