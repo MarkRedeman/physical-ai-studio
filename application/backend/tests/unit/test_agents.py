@@ -383,10 +383,15 @@ async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
             "list_camera_catalog",
             "discover_cameras",
             "discover_serial_ports",
+            "diagnose_robot_connection",
+            "diagnose_camera_connection",
             "get_recent_logs",
             "create_robot",
             "create_camera",
             "create_environment",
+            "update_robot",
+            "update_camera",
+            "update_environment",
         }.issubset(tool_names)
 
         logs_resp = await client.post(
@@ -494,16 +499,18 @@ async def test_builtin_studio_assistant_end_to_end(tmp_path: Path, monkeypatch: 
                         ]
                     }
                 else:
-                    resp_obj = {
-                        "choices": [
-                            {
-                                "message": {
-                                    "role": "assistant",
-                                    "content": f"Found /dev/ttyACM0 using {req['model']}.",
-                                }
-                            }
-                        ]
-                    }
+                    model_name = req["model"]
+                    sse_chunks = [
+                        f"data: {json.dumps({'choices': [{'delta': {'content': 'Found /dev/ttyACM0 '}}]})}\n\n",
+                        f"data: {json.dumps({'choices': [{'delta': {'content': f'using {model_name}.'}}]})}\n\n",
+                        "data: [DONE]\n\n",
+                    ]
+                    body = "".join(sse_chunks).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
             else:
                 self.send_response(404)
                 self.end_headers()

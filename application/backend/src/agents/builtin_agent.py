@@ -48,7 +48,16 @@ from agents.mcp_cli import call_mcp_tool, list_mcp_tools
 _DEFAULT_BASE_URL = "http://127.0.0.1:8000/v3"
 _DEFAULT_MODEL = "OpenVINO/Qwen3-4B-int4-ov"
 _MAX_TOOL_STEPS = 10
-_MUTATING_TOOLS = frozenset({"create_robot", "create_camera", "create_environment"})
+_MUTATING_TOOLS = frozenset(
+    {
+        "create_robot",
+        "create_camera",
+        "create_environment",
+        "update_robot",
+        "update_camera",
+        "update_environment",
+    }
+)
 
 _SYSTEM_PROMPT = (
     "You are the built-in Physical AI Studio Assistant. Help the user inspect their project, "
@@ -340,27 +349,93 @@ class BuiltinStudioAgent:
         except Exception:
             return []
 
-    async def _call_chat_completion(
+    async def _consume_sse_stream(
+        self,
+        resp: httpx.Response,
+        session_id: str,
+    ) -> tuple[str, list[dict[str, Any]]]:
+        content_parts: list[str] = []
+        tool_calls_by_index: dict[int, dict[str, Any]] = {}
+
+        async for line in resp.aiter_lines():
+            if session_id in self._cancelled:
+                break
+            if not line.startswith("data:"):
+                continue
+            chunk_str = line[5:].strip()
+            if not chunk_str or chunk_str == "[DONE]":
+                continue
+            choices = json.loads(chunk_str).get("choices") or []
+            if not choices:
+                continue
+            delta = choices[0].get("delta") or {}
+            token = delta.get("content")
+            if isinstance(token, str) and token:
+                content_parts.append(token)
+                await self._conn.session_update(
+                    session_id=session_id,
+                    update=AgentMessageChunk(
+                        session_update="agent_message_chunk",
+                        content=TextContentBlock(type="text", text=token),
+                    ),
+                )
+            for tc_delta in delta.get("tool_calls") or []:
+                idx = int(tc_delta.get("index", 0))
+                acc = tool_calls_by_index.setdefault(
+                    idx,
+                    {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+                )
+                if tc_delta.get("id"):
+                    acc["id"] = str(tc_delta["id"])
+                fn_delta = tc_delta.get("function") or {}
+                if fn_delta.get("name"):
+                    acc["function"]["name"] += str(fn_delta["name"])
+                if fn_delta.get("arguments"):
+                    acc["function"]["arguments"] += str(fn_delta["arguments"])
+
+        return "".join(content_parts), [tool_calls_by_index[i] for i in sorted(tool_calls_by_index)]
+
+    async def _stream_chat_completion(
         self,
         session: _AssistantSession,
         openai_tools: list[dict[str, Any]],
-    ) -> dict[str, Any]:
+    ) -> tuple[str, list[dict[str, Any]]]:
         payload: dict[str, Any] = {
             "model": session.model,
             "messages": [{"role": "system", "content": _SYSTEM_PROMPT}, *session.messages],
-            "stream": False,
+            "stream": True,
         }
         if openai_tools:
             payload["tools"] = openai_tools
 
-        async with httpx.AsyncClient(timeout=180.0) as client:
-            resp = await client.post(
+        async with (
+            httpx.AsyncClient(timeout=180.0) as client,
+            client.stream(
+                "POST",
                 f"{self._base_url}/chat/completions",
                 headers=self._auth_headers(),
                 json=payload,
-            )
+            ) as resp,
+        ):
             resp.raise_for_status()
-            return dict(resp.json())
+            if "text/event-stream" in resp.headers.get("content-type", "").lower():
+                return await self._consume_sse_stream(resp, session.session_id)
+
+            raw = await resp.aread()
+            choices = json.loads(raw.decode("utf-8")).get("choices") or []
+            if not choices:
+                return "", []
+            message = choices[0].get("message") or {}
+            text = str(message.get("content") or "")
+            if text:
+                await self._conn.session_update(
+                    session_id=session.session_id,
+                    update=AgentMessageChunk(
+                        session_update="agent_message_chunk",
+                        content=TextContentBlock(type="text", text=text),
+                    ),
+                )
+            return text, list(message.get("tool_calls") or [])
 
     async def _execute_tool_call(self, session: _AssistantSession, tool_call: dict[str, Any]) -> dict[str, Any]:
         call_id = str(tool_call.get("id") or uuid4().hex[:8])
@@ -448,28 +523,13 @@ class BuiltinStudioAgent:
             if session_id in self._cancelled:
                 return PromptResponse(stop_reason="cancelled")
 
-            response = await self._call_chat_completion(session, openai_tools)
-            choices = response.get("choices") or []
-            if not choices:
-                break
-            message = choices[0].get("message") or {}
-            content = message.get("content") or ""
-            tool_calls = message.get("tool_calls") or []
+            content, tool_calls = await self._stream_chat_completion(session, openai_tools)
 
             assistant_entry: dict[str, Any] = {"role": "assistant", "content": content}
             if tool_calls:
                 assistant_entry["tool_calls"] = tool_calls
             session.messages.append(assistant_entry)
             self._save_session(session)
-
-            if content:
-                await self._conn.session_update(
-                    session_id=session_id,
-                    update=AgentMessageChunk(
-                        session_update="agent_message_chunk",
-                        content=TextContentBlock(type="text", text=content),
-                    ),
-                )
 
             if not tool_calls:
                 return PromptResponse(stop_reason="end_turn")

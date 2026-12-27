@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useQueryClient } from '@tanstack/react-query';
 import useWebSocket, { ReadyState } from 'react-use-websocket';
@@ -101,6 +101,7 @@ export const useAgentSession = (projectId: string) => {
     const [isBusy, setIsBusy] = useState(false);
     const [startingTarget, setStartingTarget] = useState<string | null>(null);
     const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
+    const autoReattachedRef = useRef(false);
 
     const agentsQuery = $api.useQuery('get', '/api/agents');
     const allAgents = useMemo(() => agentsQuery.data ?? [], [agentsQuery.data]);
@@ -108,6 +109,31 @@ export const useAgentSession = (projectId: string) => {
     const effectiveAgentId = enabledAgents.some((agent) => agent.id === selectedAgentId)
         ? selectedAgentId
         : (enabledAgents[0]?.id ?? selectedAgentId);
+
+    const activeSessionsQuery = $api.useQuery(
+        'get',
+        '/api/projects/{project_id}/agents/sessions',
+        {
+            params: { path: { project_id: projectId } },
+        },
+        {
+            enabled: sessionId === null,
+        }
+    );
+
+    useEffect(() => {
+        if (autoReattachedRef.current || sessionId !== null) {
+            return;
+        }
+        const live = (activeSessionsQuery.data ?? []).find((s) => s.status !== 'closed' && s.status !== 'error');
+        if (live) {
+            autoReattachedRef.current = true;
+            setSelectedAgentId(live.agent_id);
+            setAgentName(live.agent_name);
+            setConfigOptions(asConfigOptions(live.config_options));
+            setSessionId(live.id);
+        }
+    }, [activeSessionsQuery.data, sessionId]);
 
     const activeAgentAvailable = enabledAgents.some(
         (agent) => agent.id === effectiveAgentId && agent.status === 'available'

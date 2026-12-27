@@ -96,6 +96,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     acp_session_manager = AcpSessionManager(settings=settings)
     studio_mcp_server = create_studio_mcp_server(
         camera_claim_registry=app.state.camera_claim_registry,
+        runtime_session_registry=app.state.runtime_session_registry,
         on_invalidate=acp_session_manager.notify_invalidate,
         settings=settings,
     )

@@ -21,6 +21,7 @@ const PROJECT_ID = 'project-123';
 describe('AgentDrawer', () => {
     beforeEach(() => {
         mockSendJsonMessage.mockReset();
+        server.use(http.get('/api/projects/{project_id}/agents/sessions', () => HttpResponse.json([])));
     });
 
     it('shows available model, lets user switch model, and lists/resumes previous sessions', async () => {
@@ -319,6 +320,47 @@ describe('AgentDrawer', () => {
                 },
             },
         });
+    });
+
+    it('auto-reattaches to an already-running session when the drawer opens', async () => {
+        server.use(
+            http.get('/api/agents', () =>
+                HttpResponse.json([
+                    {
+                        id: 'opencode',
+                        name: 'OpenCode',
+                        description: 'OpenCode ACP agent',
+                        command: 'opencode acp',
+                        status: 'available',
+                        status_detail: '/usr/local/bin/opencode',
+                        enabled: true,
+                    },
+                ])
+            ),
+            http.get('/api/projects/{project_id}/agents/sessions', () =>
+                HttpResponse.json([
+                    {
+                        id: 'live-sess-1',
+                        project_id: PROJECT_ID,
+                        agent_id: 'opencode',
+                        agent_name: 'OpenCode',
+                        acp_session_id: 'acp-live-1',
+                        cwd: '/tmp/workspace',
+                        status: 'ready',
+                        created_at: '2026-12-27T00:00:00Z',
+                        config_options: [],
+                    },
+                ])
+            )
+        );
+
+        render(<AgentDrawer projectId={PROJECT_ID} onClose={() => undefined} />, {
+            route: `/projects/${PROJECT_ID}/robots`,
+            path: '/projects/:project_id/robots',
+        });
+
+        expect(await screen.findByLabelText(/agent prompt/i)).toBeInTheDocument();
+        expect(screen.getByText(/Agent \(OpenCode\)/i)).toBeInTheDocument();
     });
 
     it('shows a diagnostic message when an enabled agent binary is missing', async () => {

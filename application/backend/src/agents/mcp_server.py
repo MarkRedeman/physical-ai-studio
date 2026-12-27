@@ -24,18 +24,21 @@ from plugins.catalog_registry import get_camera_catalog_registry, get_robot_cata
 from robots.robot_service import RobotService
 from schemas.environment import Environment
 from schemas.project_camera import CameraAdapter
-from schemas.robot import RobotAdapter
+from schemas.robot import RobotAdapter, UnavailableRobot
 from services.camera_claims import CameraClaimRegistry
 from services.environment_service import EnvironmentService
 from services.log_service import STATIC_SOURCES
 from services.project_camera_service import ProjectCameraService
 from services.project_service import ProjectService
 from settings import Settings, get_settings
+from utils.serial_robot_tools import RobotConnectionManager
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from starlette.types import ASGIApp, Receive, Scope, Send
+
+    from runtime_session.registry import RuntimeSessionRegistry
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +188,136 @@ def _register_diagnostic_tools(
         }
 
 
+def _register_robot_diagnostic_tool(
+    mcp: MCPServer,
+    *,
+    runtime_session_registry: RuntimeSessionRegistry | None,
+) -> None:
+    @mcp.tool()
+    async def diagnose_robot_connection(robot_id: str) -> dict[str, Any]:
+        """Run non-actuating connection diagnostics on a configured robot (probe, serial permissions, locks)."""
+        ctx = _require_ctx()
+        rid = UUID(robot_id)
+        robot_registry = get_robot_catalog_registry()
+        async with get_async_db_session_ctx() as db:
+            robot = await RobotService(db, robot_registry).get_robot_by_id(ctx.project_id, rid)
+
+        if isinstance(robot, UnavailableRobot):
+            return {
+                "robot_id": str(rid),
+                "name": robot.name,
+                "type": robot.type,
+                "online": False,
+                "issues": [f"Plugin for robot type '{robot.type}' is not installed."],
+            }
+
+        definition = robot_registry.get_definition(robot.type)
+        manager = RobotConnectionManager()
+        await manager.find_robots()
+        is_online = False
+        probe_error: str | None = None
+        if definition is not None and definition.probe is not None:
+            try:
+                is_online = await definition.probe.is_online(robot.payload, manager)
+            except Exception as exc:
+                probe_error = str(exc)
+
+        payload_dict = robot.payload.model_dump(mode="json") if hasattr(robot.payload, "model_dump") else {}
+        serial_check: dict[str, Any] | None = None
+        port_path = payload_dict.get("port") or payload_dict.get("connection_string")
+        if isinstance(port_path, str) and port_path.startswith("/dev/"):
+            serial_check = {
+                "device": port_path,
+                "exists": os.path.exists(port_path),
+                "readable": os.access(port_path, os.R_OK),
+                "writable": os.access(port_path, os.W_OK),
+            }
+
+        held_by_session: str | None = None
+        if runtime_session_registry is not None and rid in runtime_session_registry._robots:
+            held_by_session = runtime_session_registry._robots[rid].id
+
+        issues: list[str] = []
+        if probe_error:
+            issues.append(f"Probe raised an error: {probe_error}")
+        if serial_check and not serial_check["exists"]:
+            issues.append(f"Serial device {port_path} does not exist. Check USB cable or rescan ports.")
+        elif serial_check and (not serial_check["readable"] or not serial_check["writable"]):
+            issues.append(f"Insufficient permissions on {port_path}. Add user to the 'dialout' group or check udev.")
+        if held_by_session:
+            issues.append(f"Robot is currently in use by active runtime session '{held_by_session}'.")
+        if not is_online and not issues:
+            issues.append("Robot probe reported offline; verify power, port/address, and matching transport name.")
+
+        return {
+            "robot_id": str(rid),
+            "name": robot.name,
+            "type": robot.type,
+            "online": is_online,
+            "payload": payload_dict,
+            "serial_check": serial_check,
+            "held_by_runtime_session": held_by_session,
+            "discovered_serial_ports": [p.model_dump(mode="json") for p in manager.robots],
+            "issues": issues,
+        }
+
+
+def _register_camera_diagnostic_tool(
+    mcp: MCPServer,
+    *,
+    camera_claim_registry: CameraClaimRegistry | None,
+) -> None:
+    @mcp.tool()
+    async def diagnose_camera_connection(camera_id: str) -> dict[str, Any]:
+        """Diagnose a configured camera's hardware availability, fingerprint match, and active claims."""
+        ctx = _require_ctx()
+        cid = UUID(camera_id)
+        robot_registry = get_robot_catalog_registry()
+        camera_registry = get_camera_catalog_registry()
+        async with get_async_db_session_ctx() as db:
+            camera = await ProjectCameraService(db, robot_registry).get_camera_by_id(ctx.project_id, cid)
+
+        definition = camera_registry.get_definition(camera.driver)
+        if definition is None:
+            return {
+                "camera_id": str(cid),
+                "name": camera.name,
+                "driver": camera.driver,
+                "available": False,
+                "issues": [f"Camera driver '{camera.driver}' is not installed."],
+            }
+
+        discovered: list[dict[str, Any]] = []
+        probe_error: str | None = None
+        try:
+            cams = await probe_catalog_cameras(definition, only_usable=False)
+            discovered = [c.model_dump(mode="json") for c in cams]
+        except Exception as exc:
+            probe_error = str(exc)
+
+        matched = [c for c in discovered if camera.fingerprint and c.get("fingerprint") == camera.fingerprint]
+        active_claims = len(camera_claim_registry._claims) if camera_claim_registry is not None else 0
+
+        issues: list[str] = []
+        if probe_error:
+            issues.append(f"Camera probe failed: {probe_error}")
+        if camera.fingerprint is None:
+            issues.append("Camera has no hardware fingerprint saved; reselect a discovered device.")
+        elif not matched and definition.probe is not None:
+            issues.append("Configured camera fingerprint was not found among currently attached devices.")
+
+        return {
+            "camera_id": str(cid),
+            "name": camera.name,
+            "driver": camera.driver,
+            "fingerprint": camera.fingerprint,
+            "matched_device": matched[0] if matched else None,
+            "discovered_count": len(discovered),
+            "active_camera_claims": active_claims,
+            "issues": issues,
+        }
+
+
 def _register_setup_tools(mcp: MCPServer, *, on_invalidate: InvalidateCallback | None) -> None:
     def _notify_invalidate(resources: list[str]) -> None:
         if on_invalidate is not None:
@@ -259,9 +392,109 @@ def _register_setup_tools(mcp: MCPServer, *, on_invalidate: InvalidateCallback |
         return created.model_dump(mode="json")
 
 
+def _register_update_tools(mcp: MCPServer, *, on_invalidate: InvalidateCallback | None) -> None:
+    def _notify_invalidate(resources: list[str]) -> None:
+        if on_invalidate is not None:
+            ctx = _current_ctx.get()
+            if ctx is not None:
+                on_invalidate(ctx.session_id, resources)
+
+    @mcp.tool()
+    async def update_robot(
+        robot_id: str,
+        name: str | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Update an existing robot's name and/or payload configuration in the active project."""
+        ctx = _require_ctx()
+        rid = UUID(robot_id)
+        robot_registry = get_robot_catalog_registry()
+        async with get_async_db_session_ctx() as db:
+            service = RobotService(db, robot_registry)
+            existing = await service.get_robot_by_id(ctx.project_id, rid)
+            if isinstance(existing, UnavailableRobot):
+                raise ValueError(f"Cannot update robot '{existing.name}' because its plugin is unavailable.")
+            current_data = existing.model_dump()
+            merged_payload = {**current_data.get("payload", {}), **(payload or {})}
+            updated_robot = RobotAdapter.validate_python(
+                {
+                    "id": rid,
+                    "name": name if name is not None else existing.name,
+                    "type": existing.type,
+                    "payload": merged_payload,
+                }
+            )
+            saved = await service.update_robot(ctx.project_id, updated_robot)
+        _notify_invalidate(["robots"])
+        return saved.model_dump(mode="json")
+
+    @mcp.tool()
+    async def update_camera(
+        camera_id: str,
+        name: str | None = None,
+        payload: dict[str, Any] | None = None,
+        fingerprint: dict[str, Any] | None = None,
+        hardware_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Update an existing camera's configuration, name, or fingerprint in the active project."""
+        ctx = _require_ctx()
+        cid = UUID(camera_id)
+        robot_registry = get_robot_catalog_registry()
+        async with get_async_db_session_ctx() as db:
+            service = ProjectCameraService(db, robot_registry)
+            existing = await service.get_camera_by_id(ctx.project_id, cid)
+            current_data = existing.model_dump()
+            merged_payload = {**current_data.get("payload", {}), **(payload or {})}
+            updated_camera = CameraAdapter.validate_python(
+                {
+                    "id": cid,
+                    "name": name if name is not None else existing.name,
+                    "driver": existing.driver,
+                    "fingerprint": fingerprint if fingerprint is not None else existing.fingerprint,
+                    "hardware_name": hardware_name if hardware_name is not None else existing.hardware_name,
+                    "payload": merged_payload,
+                }
+            )
+            saved = await service.update_camera(ctx.project_id, updated_camera)
+        _notify_invalidate(["cameras"])
+        return saved.model_dump(mode="json")
+
+    @mcp.tool()
+    async def update_environment(
+        environment_id: str,
+        name: str | None = None,
+        robots: list[dict[str, Any]] | None = None,
+        cameras: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Update an existing environment's name, robots, or cameras in the active project."""
+        ctx = _require_ctx()
+        eid = UUID(environment_id)
+        robot_registry = get_robot_catalog_registry()
+        async with get_async_db_session_ctx() as db:
+            service = EnvironmentService(db, robot_registry)
+            existing = await service.get_environment_by_id(ctx.project_id, eid)
+            existing_robots = [
+                {"robot_id": str(r.robot.id), "tele_operator": r.tele_operator.model_dump(mode="json")}
+                for r in existing.robots
+            ]
+            existing_cameras = [{"camera_id": str(c.id)} for c in existing.cameras]
+            updated_env = Environment.model_validate(
+                {
+                    "id": eid,
+                    "name": name if name is not None else existing.name,
+                    "robots": robots if robots is not None else existing_robots,
+                    "cameras": cameras if cameras is not None else existing_cameras,
+                }
+            )
+            saved = await service.update_environment(ctx.project_id, updated_env)
+        _notify_invalidate(["environments"])
+        return saved.model_dump(mode="json")
+
+
 def create_studio_mcp_server(
     *,
     camera_claim_registry: CameraClaimRegistry | None = None,
+    runtime_session_registry: RuntimeSessionRegistry | None = None,
     on_invalidate: InvalidateCallback | None = None,
     settings: Settings | None = None,
 ) -> MCPServer:
@@ -275,7 +508,10 @@ def create_studio_mcp_server(
         ),
     )
     _register_diagnostic_tools(mcp, camera_claim_registry=camera_claim_registry, settings=resolved_settings)
+    _register_robot_diagnostic_tool(mcp, runtime_session_registry=runtime_session_registry)
+    _register_camera_diagnostic_tool(mcp, camera_claim_registry=camera_claim_registry)
     _register_setup_tools(mcp, on_invalidate=on_invalidate)
+    _register_update_tools(mcp, on_invalidate=on_invalidate)
     return mcp
 
 
