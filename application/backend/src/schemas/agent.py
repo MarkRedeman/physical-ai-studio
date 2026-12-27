@@ -22,6 +22,7 @@ class AgentInfo(BaseModel):
     command: str = Field(..., description="Command line used to start the agent in ACP mode.")
     status: AgentAvailability = Field(..., description="Whether the agent can be launched on this machine.")
     status_detail: str | None = Field(default=None, description="Optional diagnostic message when unavailable.")
+    enabled: bool = Field(default=False, description="Whether the user has enabled this agent integration.")
 
 
 class CreateAgentSessionRequest(BaseModel):

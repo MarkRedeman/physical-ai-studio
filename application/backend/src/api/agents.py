@@ -48,11 +48,12 @@ def _ensure_loopback(host: str) -> None:
 
 @router.get("/api/agents")
 async def list_agents(manager: AcpSessionManagerDep, settings: SettingsDep) -> list[AgentInfo]:
-    """List registered ACP-compatible agents and whether they are available locally."""
+    """List registered ACP-compatible agents and whether they are available and enabled."""
     enabled = is_loopback_host(settings.host)
     return manager.list_agents(
         enabled=enabled,
         disabled_reason=None if enabled else _LOOPBACK_DISABLED_REASON,
+        enabled_ids=set(settings.agents.enabled_agents),
     )
 
 

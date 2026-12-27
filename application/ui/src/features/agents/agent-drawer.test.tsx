@@ -5,6 +5,7 @@ import { HttpResponse } from 'msw';
 
 import { http } from '../../api/utils';
 import { server } from '../../msw-node-setup';
+import { getMockedUserSettings } from '../../test-utils/mocks/mock-settings';
 import { render } from '../../test-utils/render';
 import { AgentDrawer } from './agent-drawer';
 
@@ -35,6 +36,7 @@ describe('AgentDrawer', () => {
                         command: 'opencode acp',
                         status: 'available',
                         status_detail: '/usr/local/bin/opencode',
+                        enabled: true,
                     },
                 ])
             ),
@@ -116,6 +118,7 @@ describe('AgentDrawer', () => {
                         command: 'opencode acp',
                         status: 'available',
                         status_detail: '/usr/local/bin/opencode',
+                        enabled: true,
                     },
                 ])
             ),
@@ -168,12 +171,10 @@ describe('AgentDrawer', () => {
 
         expect(await screen.findByText('First session')).toBeInTheDocument();
 
-        // Delete Second session via MoreMenu
         await user.click(screen.getByRole('button', { name: 'Session options for Second session' }));
         await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
         expect(deletedSessionId).toBe('prev-2');
 
-        // Start resuming First session and verify only First session shows a spinner
         await user.click(screen.getByRole('button', { name: 'Resume First session' }));
         expect(await screen.findByLabelText('Resuming First session')).toBeInTheDocument();
         expect(screen.queryByLabelText('Resuming Second session')).not.toBeInTheDocument();
@@ -182,7 +183,7 @@ describe('AgentDrawer', () => {
         expect(await screen.findByLabelText(/agent prompt/i)).toBeInTheDocument();
     });
 
-    it('lets user switch between OpenCode, Claude Code, and Pi and starts the chosen agent', async () => {
+    it('lets user switch between enabled agents and starts the chosen agent', async () => {
         let lastCreateBody: Record<string, unknown> | null = null;
 
         server.use(
@@ -195,6 +196,7 @@ describe('AgentDrawer', () => {
                         command: 'opencode acp',
                         status: 'available',
                         status_detail: '/usr/local/bin/opencode',
+                        enabled: true,
                     },
                     {
                         id: 'claude-code',
@@ -203,6 +205,7 @@ describe('AgentDrawer', () => {
                         command: 'npx -y @agentclientprotocol/claude-agent-acp',
                         status: 'available',
                         status_detail: '/usr/local/bin/npx',
+                        enabled: true,
                     },
                     {
                         id: 'pi',
@@ -211,6 +214,7 @@ describe('AgentDrawer', () => {
                         command: 'npx -y pi-acp',
                         status: 'available',
                         status_detail: '/usr/local/bin/npx',
+                        enabled: false,
                     },
                 ])
             ),
@@ -241,14 +245,83 @@ describe('AgentDrawer', () => {
         });
 
         const agentSelect = await screen.findByLabelText('Agent');
-        await user.selectOptions(agentSelect, 'claude-code');
+        // Pi is disabled so only OpenCode and Claude Code appear in the dropdown
+        expect(screen.queryByRole('option', { name: 'Pi' })).not.toBeInTheDocument();
 
+        await user.selectOptions(agentSelect, 'claude-code');
         await user.click(screen.getByRole('button', { name: /start claude code session/i }));
         expect(lastCreateBody).toEqual({ agent_id: 'claude-code' });
         expect(await screen.findByLabelText(/agent prompt/i)).toBeInTheDocument();
     });
 
-    it('shows a diagnostic message when the OpenCode binary is missing', async () => {
+    it('shows the integrations panel when no agents are enabled and saves OVMS assistant settings', async () => {
+        let lastPatchBody: Record<string, unknown> | null = null;
+
+        server.use(
+            http.get('/api/agents', () =>
+                HttpResponse.json([
+                    {
+                        id: 'studio-assistant',
+                        name: 'Studio Assistant (Built-in)',
+                        description: 'Built-in fallback ACP agent',
+                        command: 'python -m agents.builtin_agent',
+                        status: 'available',
+                        status_detail: '/usr/bin/python',
+                        enabled: false,
+                    },
+                    {
+                        id: 'opencode',
+                        name: 'OpenCode',
+                        description: 'OpenCode ACP agent',
+                        command: 'opencode acp',
+                        status: 'available',
+                        status_detail: '/usr/local/bin/opencode',
+                        enabled: false,
+                    },
+                ])
+            ),
+            http.get('/api/settings', () => HttpResponse.json(getMockedUserSettings())),
+            http.patch('/api/settings', async ({ request }) => {
+                lastPatchBody = (await request.json()) as Record<string, unknown>;
+                return HttpResponse.json(
+                    getMockedUserSettings({
+                        agents: {
+                            enabled_agents: ['studio-assistant'],
+                            assistant: {
+                                base_url: 'http://127.0.0.1:8000/v3',
+                                api_key: null,
+                                model: 'OpenVINO/Qwen3-4B-int4-ov',
+                            },
+                        },
+                    })
+                );
+            })
+        );
+
+        const user = userEvent.setup();
+        render(<AgentDrawer projectId={PROJECT_ID} onClose={() => undefined} />, {
+            route: `/projects/${PROJECT_ID}/robots`,
+            path: '/projects/:project_id/robots',
+        });
+
+        expect(await screen.findByText('Agent integrations')).toBeInTheDocument();
+        expect(screen.getByLabelText('Base URL')).toHaveValue('http://127.0.0.1:8000/v3');
+        expect(screen.getByLabelText('Default model')).toHaveValue('OpenVINO/Qwen3-4B-int4-ov');
+        expect(screen.getByText(/How to run Qwen3-4B locally with OpenVINO Model Server/i)).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: /save assistant settings/i }));
+        expect(lastPatchBody).toEqual({
+            agents: {
+                enabled_agents: ['studio-assistant'],
+                assistant: {
+                    base_url: 'http://127.0.0.1:8000/v3',
+                    model: 'OpenVINO/Qwen3-4B-int4-ov',
+                },
+            },
+        });
+    });
+
+    it('shows a diagnostic message when an enabled agent binary is missing', async () => {
         server.use(
             http.get('/api/agents', () =>
                 HttpResponse.json([
@@ -259,6 +332,7 @@ describe('AgentDrawer', () => {
                         command: 'opencode acp',
                         status: 'missing_binary',
                         status_detail: "Executable 'opencode' was not found on PATH.",
+                        enabled: true,
                     },
                 ])
             )

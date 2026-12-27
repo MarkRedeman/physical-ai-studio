@@ -372,8 +372,18 @@ class AcpSessionManager:
     def registry(self) -> AgentRegistry:
         return self._registry
 
-    def list_agents(self, *, enabled: bool = True, disabled_reason: str | None = None) -> list[AgentInfo]:
-        return self._registry.list_agents(enabled=enabled, disabled_reason=disabled_reason)
+    def list_agents(
+        self,
+        *,
+        enabled: bool = True,
+        disabled_reason: str | None = None,
+        enabled_ids: set[str] | None = None,
+    ) -> list[AgentInfo]:
+        return self._registry.list_agents(
+            enabled=enabled,
+            disabled_reason=disabled_reason,
+            enabled_ids=enabled_ids,
+        )
 
     def list_sessions(self, project_id: UUID) -> list[AgentSessionInfo]:
         return [s.to_info() for s in self._sessions.values() if s.project_id == project_id]
@@ -417,13 +427,20 @@ class AcpSessionManager:
         pi_mcp_path.write_text(json.dumps(pi_mcp_config, indent=2) + "\n", encoding="utf-8")
         return workspace
 
-    def _build_agent_env(self, mcp_token: str) -> dict[str, str]:
-        return {
+    def _build_agent_env(self, definition: AgentDefinition, mcp_token: str) -> dict[str, str]:
+        env = {
             **os.environ,
             "STUDIO_MCP_URL": self._resolve_mcp_url(),
             "STUDIO_MCP_TOKEN": mcp_token,
             "STUDIO_MCP_CLI": f"{sys.executable} -m agents.mcp_cli",
         }
+        if definition.id == "studio-assistant":
+            assistant = get_settings().agents.assistant
+            env["STUDIO_ASSISTANT_BASE_URL"] = assistant.base_url
+            env["STUDIO_ASSISTANT_MODEL"] = assistant.model
+            if assistant.api_key is not None:
+                env["STUDIO_ASSISTANT_API_KEY"] = assistant.api_key.get_secret_value()
+        return env
 
     def _resolve_mcp_url(self) -> str:
         if self._mcp_base_url is not None:
@@ -584,7 +601,7 @@ class AcpSessionManager:
                     binary_path,
                     *launch_args,
                     cwd=str(workspace),
-                    env=self._build_agent_env(mcp_token),
+                    env=self._build_agent_env(definition, mcp_token),
                 )
             )
 

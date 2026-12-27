@@ -103,8 +103,14 @@ export const useAgentSession = (projectId: string) => {
     const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
 
     const agentsQuery = $api.useQuery('get', '/api/agents');
-    const activeAgentAvailable = (agentsQuery.data ?? []).some(
-        (agent) => agent.id === selectedAgentId && agent.status === 'available'
+    const allAgents = useMemo(() => agentsQuery.data ?? [], [agentsQuery.data]);
+    const enabledAgents = useMemo(() => allAgents.filter((agent) => agent.enabled), [allAgents]);
+    const effectiveAgentId = enabledAgents.some((agent) => agent.id === selectedAgentId)
+        ? selectedAgentId
+        : (enabledAgents[0]?.id ?? selectedAgentId);
+
+    const activeAgentAvailable = enabledAgents.some(
+        (agent) => agent.id === effectiveAgentId && agent.status === 'available'
     );
     const previousSessionsQuery = $api.useQuery(
         'get',
@@ -112,7 +118,7 @@ export const useAgentSession = (projectId: string) => {
         {
             params: {
                 path: { project_id: projectId },
-                query: { agent_id: selectedAgentId },
+                query: { agent_id: effectiveAgentId },
             },
         },
         {
@@ -469,11 +475,12 @@ export const useAgentSession = (projectId: string) => {
     );
 
     return {
-        agents: agentsQuery.data ?? [],
+        agents: allAgents,
+        enabledAgents,
         isLoadingAgents: agentsQuery.isPending,
         previousSessions: previousSessionsQuery.data ?? [],
         isLoadingPreviousSessions: previousSessionsQuery.isPending,
-        selectedAgentId,
+        selectedAgentId: effectiveAgentId,
         setSelectedAgentId,
         sessionId,
         agentName,

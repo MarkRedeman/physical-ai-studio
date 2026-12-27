@@ -71,6 +71,32 @@ class HuggingFaceSettings(BaseModel):
         return value
 
 
+class AgentAssistantSettings(BaseModel):
+    """OpenAI-compatible endpoint settings for the built-in Studio Assistant ACP agent.
+
+    Defaults target a local OpenVINO Model Server (OVMS) serving OpenVINO/Qwen3-4B-int4-ov.
+    """
+
+    base_url: str = Field(default="http://127.0.0.1:8000/v3")
+    api_key: SecretStr | None = Field(default=None)
+    model: str = Field(default="OpenVINO/Qwen3-4B-int4-ov")
+
+    @field_validator("api_key", mode="before")
+    @classmethod
+    def empty_api_key_is_unset(cls, value: str | None) -> str | None:
+        """Treat an empty form submission as removal of the stored API key."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+
+class AgentSettings(BaseModel):
+    """User-configured ACP agent integrations and built-in assistant settings."""
+
+    enabled_agents: list[str] = Field(default_factory=list)
+    assistant: AgentAssistantSettings = Field(default_factory=AgentAssistantSettings)
+
+
 class WeightsAndBiasesSettings(BaseModel):
     """Weights & Biases credentials for experiment tracking during training."""
 
@@ -183,7 +209,15 @@ class RerunSettings(BaseModel):
         return url.rstrip("/") if url.endswith("/proxy") else f"{url}/proxy"
 
 
-_USER_CONFIG_GROUPS: tuple[str, ...] = ("video_recording", "trainer", "huggingface", "wandb", "hotkeys", "rerun")
+_USER_CONFIG_GROUPS: tuple[str, ...] = (
+    "video_recording",
+    "trainer",
+    "huggingface",
+    "wandb",
+    "hotkeys",
+    "rerun",
+    "agents",
+)
 
 
 def _storage_key(field_name: str) -> str:
@@ -357,6 +391,8 @@ class Settings(BaseSettings):
     # User-configurable video encoding for dataset recordings.
     video_recording: VideoRecordingSettings = VideoRecordingSettings()
     rerun: RerunSettings = RerunSettings()
+    # User-configurable ACP agent integrations and built-in assistant.
+    agents: AgentSettings = AgentSettings()
     # Docker publishes this listener on host loopback; native installs stay loopback-only.
     rerun_bind_host: Literal["127.0.0.1", "0.0.0.0"] = Field(  # noqa: S104  # nosec B104
         default="127.0.0.1", alias="RERUN_BIND_HOST"
@@ -543,7 +579,12 @@ def merge_user_settings(patch: dict[str, Any]) -> None:
         if value is None:
             current.pop(group, None)
         elif isinstance(value, dict):
-            current.setdefault(group, {}).update(value)
+            target = current.setdefault(group, {})
+            for sub_key, sub_value in value.items():
+                if isinstance(sub_value, dict) and isinstance(target.get(sub_key), dict):
+                    target[sub_key].update(sub_value)
+                else:
+                    target[sub_key] = sub_value
     for key in _ssh_storage_keys():
         if key not in patch:
             continue

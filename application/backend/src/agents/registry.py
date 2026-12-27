@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 from dataclasses import dataclass
 
 from schemas.agent import AgentInfo
@@ -41,6 +42,14 @@ class AgentDefinition:
 
 
 DEFAULT_AGENTS: tuple[AgentDefinition, ...] = (
+    AgentDefinition(
+        id="studio-assistant",
+        name="Studio Assistant (Built-in)",
+        description=(
+            "Built-in fallback ACP agent using an OpenAI-compatible server (defaults to OpenVINO Model Server)."
+        ),
+        candidates=(LaunchCandidate(binary=sys.executable, args=("-m", "agents.builtin_agent")),),
+    ),
     AgentDefinition(
         id="opencode",
         name="OpenCode",
@@ -91,10 +100,18 @@ class AgentRegistry:
                 return resolved, candidate.args, candidate
         return None
 
-    def list_agents(self, *, enabled: bool = True, disabled_reason: str | None = None) -> list[AgentInfo]:
+    def list_agents(
+        self,
+        *,
+        enabled: bool = True,
+        disabled_reason: str | None = None,
+        enabled_ids: set[str] | None = None,
+    ) -> list[AgentInfo]:
         """Return availability metadata for all registered agents."""
         result: list[AgentInfo] = []
+        active_ids = enabled_ids if enabled_ids is not None else set()
         for definition in self._definitions.values():
+            is_enabled = definition.id in active_ids
             if not enabled:
                 result.append(
                     AgentInfo(
@@ -104,6 +121,7 @@ class AgentRegistry:
                         command=definition.command_display,
                         status="disabled",
                         status_detail=disabled_reason,
+                        enabled=is_enabled,
                     )
                 )
                 continue
@@ -119,6 +137,7 @@ class AgentRegistry:
                         status="missing_binary",
                         status_detail=definition.install_hint
                         or f"Executable '{definition.command_display}' was not found on PATH.",
+                        enabled=is_enabled,
                     )
                 )
             else:
@@ -131,6 +150,7 @@ class AgentRegistry:
                         command=candidate.command_display,
                         status="available",
                         status_detail=binary_path,
+                        enabled=is_enabled,
                     )
                 )
         return result

@@ -15,6 +15,7 @@ import {
 import { MoreMenu, Play } from '@geti-ui/ui/icons';
 import { useLocation } from 'react-router';
 
+import { AgentIntegrationsPanel } from './agent-integrations-panel';
 import { AgentMarkdown } from './agent-markdown';
 import { AgentToolCard } from './agent-tool-card';
 import { AgentChatItem } from './types';
@@ -90,10 +91,12 @@ const ChatItemView = ({
 export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
     const { pathname } = useLocation();
     const [draft, setDraft] = useState('');
+    const [isManagingAgents, setIsManagingAgents] = useState(false);
     const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
     const {
         agents,
+        enabledAgents,
         isLoadingAgents,
         previousSessions,
         selectedAgentId,
@@ -115,7 +118,8 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
         setConfigOption,
     } = useAgentSession(projectId);
 
-    const activeAgent = agents.find((a) => a.id === selectedAgentId) ?? agents[0];
+    const activeAgent = enabledAgents.find((a) => a.id === selectedAgentId) ?? enabledAgents[0];
+    const showManagePanel = !sessionId && (isManagingAgents || enabledAgents.length === 0);
 
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
@@ -141,7 +145,7 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
             <div className={classes.header}>
                 <Flex direction='column'>
                     <Heading level={4} margin={0}>
-                        Agent ({sessionId ? agentName : (activeAgent?.name ?? 'OpenCode')})
+                        Agent{sessionId ? ` (${agentName})` : activeAgent ? ` (${activeAgent.name})` : ''}
                     </Heading>
                     <span className={classes.contextTag}>
                         {sessionId ? (isConnected ? 'Connected via ACP' : 'Connecting…') : 'Not started'}
@@ -151,6 +155,10 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
                     {sessionId ? (
                         <Button variant='secondary' onPress={() => void closeSession()}>
                             End
+                        </Button>
+                    ) : enabledAgents.length > 0 ? (
+                        <Button variant='secondary' onPress={() => setIsManagingAgents((open) => !open)}>
+                            {isManagingAgents ? 'Back' : 'Manage'}
                         </Button>
                     ) : null}
                     <Button variant='secondary' onPress={onClose}>
@@ -162,13 +170,19 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
             <div className={classes.messages}>
                 {isLoadingAgents ? (
                     <Loading mode='inline' />
+                ) : showManagePanel ? (
+                    <AgentIntegrationsPanel
+                        agents={agents}
+                        showDoneButton={enabledAgents.length > 0}
+                        onDone={() => setIsManagingAgents(false)}
+                    />
                 ) : !sessionId ? (
                     <Flex direction='column' gap='size-150'>
                         <Text>
                             Connect your local ACP agent to inspect this project, debug robot or camera connections, and
                             configure environments.
                         </Text>
-                        {agents.length > 0 ? (
+                        {enabledAgents.length > 0 ? (
                             <label className={classes.agentPickerField}>
                                 <span className={classes.configLabel}>Agent</span>
                                 <select
@@ -178,7 +192,7 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
                                     disabled={startingTarget !== null}
                                     onChange={(e) => setSelectedAgentId(e.target.value)}
                                 >
-                                    {agents.map((agent) => {
+                                    {enabledAgents.map((agent) => {
                                         const suffix = agent.status === 'disabled' ? 'disabled' : 'unavailable';
                                         const label =
                                             agent.status === 'available' ? agent.name : `${agent.name} (${suffix})`;

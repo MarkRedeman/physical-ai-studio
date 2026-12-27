@@ -182,7 +182,7 @@ _MOCK_ACP_AGENT_SCRIPT = textwrap.dedent(
 
 def test_agent_registry_status_and_fallback() -> None:
     default_ids = [d.id for d in DEFAULT_AGENTS]
-    assert default_ids == ["opencode", "claude-code", "pi"]
+    assert default_ids == ["studio-assistant", "opencode", "claude-code", "pi"]
 
     registry = AgentRegistry(
         definitions=(
@@ -420,3 +420,154 @@ async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
             "http://127.0.0.1:7860/api/mcp/", valid_token, "get_project_overview", {}, client=sync_client
         )
         assert "tools" in call_result
+
+
+@pytest.mark.asyncio
+async def test_builtin_studio_assistant_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    call_count = 0
+
+    class _MockOvmsHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            _ = (format, args)
+
+        def do_GET(self) -> None:
+            if self.path == "/v3/models":
+                body = json.dumps({"data": [{"id": "OpenVINO/Qwen3-4B-int4-ov"}, {"id": "OpenVINO/Qwen3-8B-int4-ov"}]})
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body.encode("utf-8"))
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def do_POST(self) -> None:
+            nonlocal call_count
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            req = json.loads(raw.decode("utf-8"))
+
+            if self.path == "/api/mcp/":
+                method = req.get("method")
+                if method == "tools/list":
+                    resp_obj = {
+                        "jsonrpc": "2.0",
+                        "id": req.get("id", 1),
+                        "result": {
+                            "tools": [
+                                {
+                                    "name": "discover_serial_ports",
+                                    "description": "List serial ports",
+                                    "inputSchema": {"type": "object", "properties": {}},
+                                }
+                            ]
+                        },
+                    }
+                else:
+                    resp_obj = {
+                        "jsonrpc": "2.0",
+                        "id": req.get("id", 2),
+                        "result": {"structuredContent": {"ports": ["/dev/ttyACM0"]}},
+                    }
+            elif self.path == "/v3/chat/completions":
+                call_count += 1
+                if call_count == 1:
+                    resp_obj = {
+                        "choices": [
+                            {
+                                "message": {
+                                    "role": "assistant",
+                                    "content": "",
+                                    "tool_calls": [
+                                        {
+                                            "id": "call_1",
+                                            "type": "function",
+                                            "function": {"name": "discover_serial_ports", "arguments": "{}"},
+                                        }
+                                    ],
+                                }
+                            }
+                        ]
+                    }
+                else:
+                    resp_obj = {
+                        "choices": [
+                            {
+                                "message": {
+                                    "role": "assistant",
+                                    "content": f"Found /dev/ttyACM0 using {req['model']}.",
+                                }
+                            }
+                        ]
+                    }
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+
+            body = json.dumps(resp_obj).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = HTTPServer(("127.0.0.1", 0), _MockOvmsHandler)
+    port = server.server_address[1]
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    from settings import AgentAssistantSettings, AgentSettings
+
+    settings = Settings(
+        storage_dir=tmp_path / "storage",
+        agents=AgentSettings(
+            enabled_agents=["studio-assistant"],
+            assistant=AgentAssistantSettings(
+                base_url=f"http://127.0.0.1:{port}/v3",
+                model="OpenVINO/Qwen3-4B-int4-ov",
+            ),
+        ),
+    )
+    monkeypatch.setattr("agents.manager.get_settings", lambda: settings)
+
+    manager = AcpSessionManager(settings=settings, mcp_base_url=f"http://127.0.0.1:{port}/api/mcp/")
+    project_id = uuid4()
+
+    try:
+        session = await manager.create_session(project_id=project_id, agent_id="studio-assistant")
+        assert session.agent_name == "Studio Assistant"
+        assert session.config_options[0].current_value == "OpenVINO/Qwen3-4B-int4-ov"
+
+        queue = session.subscribe()
+        await manager.send_prompt(session, "Check serial ports")
+        chunks: list[str] = []
+        seen_tools: list[str] = []
+        while True:
+            event = await asyncio.wait_for(queue.get(), timeout=10.0)
+            if event.type == "tool_call_start":
+                seen_tools.append(event.data["name"])
+            elif event.type == "agent_message_chunk":
+                chunks.append(event.data["text"])
+            elif event.type == "turn_complete":
+                break
+
+        assert seen_tools == ["discover_serial_ports"]
+        assert "Found /dev/ttyACM0 using OpenVINO/Qwen3-4B-int4-ov." in "".join(chunks)
+
+        prev = await manager.list_previous_sessions(project_id=project_id, agent_id="studio-assistant")
+        assert len(prev) == 1
+        assert prev[0].session_id == session.acp_session_id
+
+        await manager.delete_previous_session(
+            project_id=project_id,
+            acp_session_id=session.acp_session_id,
+            agent_id="studio-assistant",
+        )
+        assert await manager.list_previous_sessions(project_id=project_id, agent_id="studio-assistant") == []
+    finally:
+        await manager.shutdown()
+        server.shutdown()

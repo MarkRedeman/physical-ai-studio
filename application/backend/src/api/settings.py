@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from api.dependencies import SystemServiceDep
 from settings import (
+    AgentSettings,
     HotkeySettings,
     HuggingFaceSettings,
     RerunSettings,
@@ -36,6 +37,7 @@ class UserSettingsResponse(BaseModel):
     ssh: SshProvisioningSettings
     hotkeys: HotkeySettings
     rerun: RerunSettings
+    agents: AgentSettings
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "UserSettingsResponse":
@@ -47,6 +49,7 @@ class UserSettingsResponse(BaseModel):
             ssh=settings.ssh,
             hotkeys=settings.hotkeys,
             rerun=settings.rerun,
+            agents=settings.agents,
         )
 
 
@@ -60,6 +63,7 @@ class SettingsUpdate(BaseModel):
     ssh: SshProvisioningSettings | None = None
     hotkeys: HotkeySettings | None = None
     rerun: RerunSettings | None = None
+    agents: AgentSettings | None = None
 
 
 @router.get("")
