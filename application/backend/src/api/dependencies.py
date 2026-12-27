@@ -5,6 +5,7 @@ from fastapi import Depends
 from fastapi.requests import HTTPConnection
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from agents.manager import AcpSessionManager
 from core.scheduler import Scheduler
 from core.security import SshFeatureAvailability, get_ssh_feature_availability
 from db.engine import get_async_db_session
@@ -306,6 +307,17 @@ def get_simulation_manager(request: HTTPConnection) -> SimulationManager:
 
 
 SimulationManagerDep = Annotated[SimulationManager, Depends(get_simulation_manager)]
+
+
+def get_acp_session_manager(request: HTTPConnection) -> AcpSessionManager:
+    """Return the process-wide ACP agent session manager."""
+    manager = getattr(request.app.state, "acp_session_manager", None)
+    if manager is None:
+        raise RuntimeError("ACP session manager is not initialized")
+    return cast("AcpSessionManager", manager)
+
+
+AcpSessionManagerDep = Annotated[AcpSessionManager, Depends(get_acp_session_manager)]
 
 
 def get_robot_simulation_service(

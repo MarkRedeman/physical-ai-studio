@@ -1,0 +1,107 @@
+.drawer {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    width: 420px;
+    border-left: 1px solid var(--spectrum-global-color-gray-300);
+    background-color: var(--spectrum-global-color-gray-100);
+}
+
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spectrum-global-dimension-size-100);
+    padding: var(--spectrum-global-dimension-size-150);
+    border-bottom: 1px solid var(--spectrum-global-color-gray-300);
+}
+
+.messages {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--spectrum-global-dimension-size-150);
+    display: flex;
+    flex-direction: column;
+    gap: var(--spectrum-global-dimension-size-150);
+}
+
+.userBubble {
+    align-self: flex-end;
+    max-width: 88%;
+    padding: var(--spectrum-global-dimension-size-100) var(--spectrum-global-dimension-size-150);
+    border-radius: var(--spectrum-alias-border-radius-regular);
+    background-color: var(--spectrum-global-color-blue-600);
+    color: var(--spectrum-global-color-static-white);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.assistantBubble {
+    align-self: flex-start;
+    max-width: 96%;
+    padding: var(--spectrum-global-dimension-size-100) var(--spectrum-global-dimension-size-150);
+    border-radius: var(--spectrum-alias-border-radius-regular);
+    background-color: var(--spectrum-global-color-gray-200);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.thoughtDetails {
+    margin-bottom: var(--spectrum-global-dimension-size-75);
+    font-size: 0.85em;
+    opacity: 0.8;
+}
+
+.toolCard {
+    padding: var(--spectrum-global-dimension-size-100);
+    border-radius: var(--spectrum-alias-border-radius-small);
+    border: 1px solid var(--spectrum-global-color-gray-300);
+    background-color: var(--spectrum-global-color-gray-75);
+    font-size: 0.85em;
+}
+
+.permissionCard {
+    padding: var(--spectrum-global-dimension-size-125);
+    border-radius: var(--spectrum-alias-border-radius-regular);
+    border: 1px solid var(--spectrum-global-color-orange-600);
+    background-color: var(--spectrum-global-color-gray-200);
+    display: flex;
+    flex-direction: column;
+    gap: var(--spectrum-global-dimension-size-100);
+}
+
+.errorCard {
+    padding: var(--spectrum-global-dimension-size-100);
+    border-radius: var(--spectrum-alias-border-radius-small);
+    border: 1px solid var(--spectrum-global-color-red-600);
+    color: var(--spectrum-global-color-red-700);
+    font-size: 0.9em;
+}
+
+.composer {
+    padding: var(--spectrum-global-dimension-size-150);
+    border-top: 1px solid var(--spectrum-global-color-gray-300);
+    display: flex;
+    flex-direction: column;
+    gap: var(--spectrum-global-dimension-size-100);
+}
+
+.textarea {
+    width: 100%;
+    min-height: 68px;
+    resize: vertical;
+    padding: var(--spectrum-global-dimension-size-100);
+    border-radius: var(--spectrum-alias-border-radius-regular);
+    border: 1px solid var(--spectrum-global-color-gray-400);
+    background-color: var(--spectrum-global-color-gray-50);
+    color: inherit;
+    font: inherit;
+    box-sizing: border-box;
+}
+
+.contextTag {
+    font-size: 0.8em;
+    opacity: 0.75;
+}

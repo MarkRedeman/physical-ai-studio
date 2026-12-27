@@ -1,16 +1,25 @@
-import { Suspense } from 'react';
+import { Suspense, useState } from 'react';
 
-import { Flex, Grid, Item, Loading, TabList, Tabs, View } from '@geti-ui/ui';
+import { Button, Flex, Grid, Item, Loading, TabList, Tabs, View } from '@geti-ui/ui';
 import { Outlet, useLocation } from 'react-router';
 
 import { AppFooter } from '../../components/app-footer/app-footer';
 import { AppLogo } from '../../components/app-logo/app-logo';
+import { AgentDrawer } from '../../features/agents/agent-drawer';
 import { ProjectMenu } from '../../features/projects/menu/project-menu.component';
 import { useProject, useProjectId } from '../../features/projects/use-project';
 import { paths } from '../../paths';
 import { getMainPageInProjectUrl } from './project-navigation';
 
-const Header = ({ project_id }: { project_id: string }) => {
+const Header = ({
+    project_id,
+    isAgentOpen,
+    onToggleAgent,
+}: {
+    project_id: string;
+    isAgentOpen: boolean;
+    onToggleAgent: () => void;
+}) => {
     return (
         <View backgroundColor={'gray-300'} gridArea={'header'}>
             <Flex height='100%' alignItems={'center'} marginX='1rem' gap='size-200'>
@@ -40,6 +49,9 @@ const Header = ({ project_id }: { project_id: string }) => {
                     ]}
                 </TabList>
                 <Flex alignItems={'center'} height={'100%'} marginStart='auto' gap='size-100'>
+                    <Button variant={isAgentOpen ? 'accent' : 'secondary'} onPress={onToggleAgent}>
+                        Agent
+                    </Button>
                     <ProjectMenu />
                 </Flex>
             </Flex>
@@ -50,6 +62,7 @@ const Header = ({ project_id }: { project_id: string }) => {
 export const ProjectLayout = () => {
     const { project_id } = useProjectId();
     const { pathname } = useLocation();
+    const [isAgentOpen, setIsAgentOpen] = useState(false);
 
     // We want to check if the project exists before rendering the layout. If it doesn't, error boundary will catch it.
     useProject();
@@ -69,7 +82,11 @@ export const ProjectLayout = () => {
                 minHeight={0}
                 height={'100%'}
             >
-                <Header project_id={project_id} />
+                <Header
+                    project_id={project_id}
+                    isAgentOpen={isAgentOpen}
+                    onToggleAgent={() => setIsAgentOpen((open) => !open)}
+                />
                 <View
                     gridArea={'content'}
                     maxHeight={'100vh'}
@@ -78,9 +95,16 @@ export const ProjectLayout = () => {
                     height='100%'
                     backgroundColor={'gray-75'}
                 >
-                    <Suspense fallback={<Loading mode='overlay' />}>
-                        <Outlet />
-                    </Suspense>
+                    <Flex height='100%' minHeight={0} width='100%'>
+                        <View flex={1} minWidth={0} minHeight={0} height='100%'>
+                            <Suspense fallback={<Loading mode='overlay' />}>
+                                <Outlet />
+                            </Suspense>
+                        </View>
+                        {isAgentOpen ? (
+                            <AgentDrawer projectId={project_id} onClose={() => setIsAgentOpen(false)} />
+                        ) : null}
+                    </Flex>
                 </View>
                 <AppFooter />
             </Grid>

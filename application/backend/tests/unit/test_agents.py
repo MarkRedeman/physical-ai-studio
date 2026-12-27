@@ -1,0 +1,233 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Unit tests for the ACP agent registry, session manager, and Studio MCP server."""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import textwrap
+from typing import TYPE_CHECKING
+from uuid import uuid4
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+import httpx
+import pytest
+
+from agents.manager import AcpSessionManager
+from agents.mcp_server import AuthenticatedMcpAsgiApp, StudioMcpContext, create_studio_mcp_server
+from agents.registry import AgentDefinition, AgentRegistry
+from settings import Settings
+
+_MOCK_ACP_AGENT_SCRIPT = textwrap.dedent(
+    """
+    import asyncio
+    import acp
+    from acp.schema import (
+        AgentCapabilities,
+        AgentMessageChunk,
+        Implementation,
+        InitializeResponse,
+        McpCapabilities,
+        NewSessionResponse,
+        PermissionOption,
+        PromptResponse,
+        TextContentBlock,
+        ToolCallStart,
+        ToolCallUpdate,
+    )
+
+
+    class MockAgent(acp.Agent):
+        def __init__(self) -> None:
+            self._conn = None
+
+        def on_connect(self, conn) -> None:
+            self._conn = conn
+
+        async def initialize(self, protocol_version: int, **kwargs):
+            return InitializeResponse(
+                protocol_version=protocol_version,
+                agent_capabilities=AgentCapabilities(
+                    mcp_capabilities=McpCapabilities(http=True),
+                ),
+                agent_info=Implementation(name="MockACP", version="0.1.0"),
+            )
+
+        async def new_session(self, cwd: str, mcp_servers=None, **kwargs):
+            return NewSessionResponse(session_id="mock-sess-1")
+
+        async def prompt(self, prompt, session_id: str, **kwargs):
+            text = prompt[0].text if prompt else ""
+            await self._conn.session_update(
+                session_id=session_id,
+                update=ToolCallStart(
+                    session_update="tool_call",
+                    tool_call_id="tc-1",
+                    title="Inspect hardware",
+                    name="discover_serial_ports",
+                    status="in_progress",
+                ),
+            )
+            perm = await self._conn.request_permission(
+                session_id=session_id,
+                tool_call=ToolCallUpdate(tool_call_id="tc-1", title="Inspect hardware"),
+                options=[
+                    PermissionOption(option_id="allow", name="Allow", kind="allow_once"),
+                    PermissionOption(option_id="deny", name="Deny", kind="reject_once"),
+                ],
+            )
+            outcome = getattr(perm.outcome, "option_id", "denied")
+            await self._conn.session_update(
+                session_id=session_id,
+                update=AgentMessageChunk(
+                    session_update="agent_message_chunk",
+                    content=TextContentBlock(type="text", text=f"Echo({outcome}): {text}"),
+                ),
+            )
+            return PromptResponse(stop_reason="end_turn")
+
+
+    asyncio.run(acp.run_agent(MockAgent()))
+    """
+)
+
+
+def test_agent_registry_status() -> None:
+    registry = AgentRegistry(
+        definitions=(
+            AgentDefinition(id="present", name="Present", description="ok", binary=sys.executable),
+            AgentDefinition(id="missing", name="Missing", description="nope", binary="__nonexistent_acp_bin__"),
+        )
+    )
+    agents = {a.id: a for a in registry.list_agents(enabled=True)}
+    assert agents["present"].status == "available"
+    assert agents["missing"].status == "missing_binary"
+
+    disabled = registry.list_agents(enabled=False, disabled_reason="non-loopback")
+    assert all(a.status == "disabled" and a.status_detail == "non-loopback" for a in disabled)
+
+
+@pytest.mark.asyncio
+async def test_acp_session_manager_prompt_and_permission_roundtrip(tmp_path: Path) -> None:
+    script_path = tmp_path / "mock_acp_agent.py"
+    script_path.write_text(_MOCK_ACP_AGENT_SCRIPT, encoding="utf-8")
+
+    registry = AgentRegistry(
+        definitions=(
+            AgentDefinition(
+                id="mock",
+                name="Mock Agent",
+                description="Mock ACP agent for tests",
+                binary=sys.executable,
+                args=(str(script_path),),
+            ),
+        )
+    )
+    settings = Settings(storage_dir=tmp_path / "storage", log_dir=tmp_path / "logs")
+    manager = AcpSessionManager(registry=registry, settings=settings, mcp_base_url="http://127.0.0.1:7860/api/mcp/")
+    project_id = uuid4()
+
+    session = await manager.create_session(project_id=project_id, agent_id="mock")
+    try:
+        assert session.agent_name == "MockACP"
+        assert session.acp_session_id == "mock-sess-1"
+        assert (session.cwd / "AGENTS.md").is_file()
+        assert manager.resolve_mcp_token(session.mcp_token) == StudioMcpContext(
+            project_id=project_id,
+            session_id=session.id,
+        )
+
+        queue = session.subscribe()
+        await manager.send_prompt(session, "check my robots")
+
+        received_types: list[str] = []
+        message_chunks: list[str] = []
+
+        while True:
+            event = await asyncio.wait_for(queue.get(), timeout=10.0)
+            received_types.append(event.type)
+            if event.type == "permission_request":
+                assert session.resolve_permission(event.data["request_id"], "allow") is True
+            elif event.type == "agent_message_chunk":
+                message_chunks.append(event.data["text"])
+            elif event.type == "turn_complete":
+                break
+
+        assert "tool_call_start" in received_types
+        assert "permission_request" in received_types
+        assert "".join(message_chunks) == "Echo(allow): check my robots"
+    finally:
+        await manager.shutdown()
+
+    assert manager.resolve_mcp_token(session.mcp_token) is None
+    assert manager.list_sessions(project_id) == []
+
+
+@pytest.mark.asyncio
+async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
+    settings = Settings(storage_dir=tmp_path / "storage")
+    settings.log_dir.mkdir(parents=True, exist_ok=True)
+    (settings.log_dir / "app.log").write_text("line 1\nline 2\nERROR camera busy\n", encoding="utf-8")
+    mcp_server = create_studio_mcp_server(settings=settings)
+    inner_app = mcp_server.streamable_http_app(
+        streamable_http_path="/",
+        stateless_http=True,
+        json_response=True,
+    )
+
+    project_id = uuid4()
+    valid_token = "test-secret-token"
+    app = AuthenticatedMcpAsgiApp(
+        inner_app,
+        lambda token: StudioMcpContext(project_id=project_id, session_id="s1") if token == valid_token else None,
+    )
+
+    async with (
+        mcp_server.session_manager.run(),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:7860") as client,
+    ):
+        headers = {
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        }
+        # Reject missing / invalid token
+        unauth = await client.post("/", headers=headers, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        assert unauth.status_code == 401
+
+        auth_headers = {**headers, "Authorization": f"Bearer {valid_token}"}
+        tools_resp = await client.post(
+            "/",
+            headers=auth_headers,
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        )
+        assert tools_resp.status_code == 200
+        tool_names = {t["name"] for t in tools_resp.json()["result"]["tools"]}
+        assert {
+            "get_project_overview",
+            "list_robot_catalog",
+            "list_camera_catalog",
+            "discover_cameras",
+            "discover_serial_ports",
+            "get_recent_logs",
+            "create_robot",
+            "create_camera",
+            "create_environment",
+        }.issubset(tool_names)
+
+        logs_resp = await client.post(
+            "/",
+            headers=auth_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "get_recent_logs", "arguments": {"source": "application", "lines": 10}},
+            },
+        )
+        assert logs_resp.status_code == 200
+        body = logs_resp.json()["result"]
+        assert "ERROR camera busy" in str(body)

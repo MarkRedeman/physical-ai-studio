@@ -40,6 +40,8 @@ dependencies = [
   "sigstore>=4.0,<5",
   "boto3[crt]>=1.42",
   "modal[api-proxy-support]>=1.6.3,<2",
+  "agent-client-protocol>=1.1.0",
+  "mcp>=2.4.0",
 ]
 
 [project.scripts]

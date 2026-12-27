@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import Response
 from starlette.middleware.base import RequestResponseEndpoint
 
+from api.agents import router as agents_router
 from api.camera import router as camera_router
 from api.camera_catalog import router as camera_catalog_router
 from api.dataset import router as dataset_router
@@ -80,6 +81,21 @@ app.include_router(job_router)
 app.include_router(imports_router)
 app.include_router(logs_router)
 app.include_router(system_router)
+app.include_router(agents_router)
+
+
+async def _mcp_asgi_dispatch(scope: object, receive: object, send: object) -> None:
+    mcp_app = getattr(app.state, "mcp_asgi_app", None)
+    if mcp_app is None:
+        from starlette.responses import JSONResponse
+
+        response = JSONResponse({"detail": "MCP server is not initialized"}, status_code=503)
+        await response(scope, receive, send)  # type: ignore[arg-type]
+        return
+    await mcp_app(scope, receive, send)
+
+
+app.mount("/api/mcp", _mcp_asgi_dispatch, name="studio-mcp")
 
 register_application_exception_handlers(app)
 

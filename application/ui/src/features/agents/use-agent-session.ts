@@ -1,0 +1,299 @@
+import { useCallback, useMemo, useState } from 'react';
+
+import { useQueryClient } from '@tanstack/react-query';
+import useWebSocket, { ReadyState } from 'react-use-websocket';
+
+import { $api, fetchClient } from '../../api/client';
+import { AgentChatItem, AgentServerEventMessage, PermissionOption } from './types';
+
+function asString(value: unknown, fallback = ''): string {
+    return typeof value === 'string' ? value : fallback;
+}
+
+function asPermissionOptions(value: unknown): PermissionOption[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    return value
+        .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+        .map((item) => ({
+            option_id: asString(item.option_id),
+            name: asString(item.name, asString(item.option_id)),
+            kind: asString(item.kind),
+        }))
+        .filter((item) => item.option_id.length > 0);
+}
+
+export const useAgentSession = (projectId: string) => {
+    const queryClient = useQueryClient();
+    const [selectedAgentId, setSelectedAgentId] = useState<string>('opencode');
+    const [sessionId, setSessionId] = useState<string | null>(null);
+    const [agentName, setAgentName] = useState<string>('OpenCode');
+    const [items, setItems] = useState<AgentChatItem[]>([]);
+    const [isBusy, setIsBusy] = useState(false);
+
+    const agentsQuery = $api.useQuery('get', '/api/agents');
+    const createSessionMutation = $api.useMutation('post', '/api/projects/{project_id}/agents/sessions');
+    const closeSessionMutation = $api.useMutation('delete', '/api/projects/{project_id}/agents/sessions/{session_id}');
+
+    const wsUrl = useMemo(() => {
+        if (!sessionId) {
+            return null;
+        }
+        return fetchClient.PATH('/api/projects/{project_id}/agents/sessions/{session_id}/ws', {
+            params: { path: { project_id: projectId, session_id: sessionId } },
+        });
+    }, [projectId, sessionId]);
+
+    const invalidateStudioResources = useCallback(
+        (resources: unknown) => {
+            if (!Array.isArray(resources)) {
+                return;
+            }
+            for (const resource of resources) {
+                if (resource === 'robots') {
+                    void queryClient.invalidateQueries({
+                        queryKey: [
+                            'get',
+                            '/api/projects/{project_id}/robots',
+                            { params: { path: { project_id: projectId } } },
+                        ],
+                    });
+                } else if (resource === 'cameras') {
+                    void queryClient.invalidateQueries({
+                        queryKey: [
+                            'get',
+                            '/api/projects/{project_id}/cameras',
+                            { params: { path: { project_id: projectId } } },
+                        ],
+                    });
+                } else if (resource === 'environments') {
+                    void queryClient.invalidateQueries({
+                        queryKey: [
+                            'get',
+                            '/api/projects/{project_id}/environments',
+                            { params: { path: { project_id: projectId } } },
+                        ],
+                    });
+                }
+            }
+        },
+        [projectId, queryClient]
+    );
+
+    const handleServerEvent = useCallback(
+        (event: AgentServerEventMessage) => {
+            const { type, data } = event;
+
+            if (type === 'agent_message_chunk') {
+                const text = asString(data.text);
+                if (!text) return;
+                setItems((prev) => {
+                    const last = prev.at(-1);
+                    if (last && last.kind === 'assistant') {
+                        return [...prev.slice(0, -1), { ...last, text: last.text + text }];
+                    }
+                    return [...prev, { id: `msg-${Date.now()}-${prev.length}`, kind: 'assistant', text, thought: '' }];
+                });
+                return;
+            }
+
+            if (type === 'agent_thought_chunk') {
+                const text = asString(data.text);
+                if (!text) return;
+                setItems((prev) => {
+                    const last = prev.at(-1);
+                    if (last && last.kind === 'assistant') {
+                        return [...prev.slice(0, -1), { ...last, thought: last.thought + text }];
+                    }
+                    return [
+                        ...prev,
+                        { id: `msg-${Date.now()}-${prev.length}`, kind: 'assistant', text: '', thought: text },
+                    ];
+                });
+                return;
+            }
+
+            if (type === 'tool_call_start') {
+                const toolCallId = asString(data.tool_call_id, `tc-${Date.now()}`);
+                const title = asString(data.title, asString(data.name, 'Tool call'));
+                setItems((prev) => [
+                    ...prev,
+                    {
+                        id: `tool-${toolCallId}-${prev.length}`,
+                        kind: 'tool',
+                        toolCallId,
+                        title,
+                        name: typeof data.name === 'string' ? data.name : undefined,
+                        status: asString(data.status, 'in_progress'),
+                        rawInput: data.raw_input,
+                    },
+                ]);
+                return;
+            }
+
+            if (type === 'tool_call_progress') {
+                const toolCallId = asString(data.tool_call_id);
+                setItems((prev) =>
+                    prev.map((item) => {
+                        if (item.kind !== 'tool' || item.toolCallId !== toolCallId) {
+                            return item;
+                        }
+                        return {
+                            ...item,
+                            title: asString(data.title, item.title),
+                            status: asString(data.status, item.status),
+                            rawOutput: data.raw_output !== undefined ? data.raw_output : item.rawOutput,
+                        };
+                    })
+                );
+                return;
+            }
+
+            if (type === 'permission_request') {
+                const requestId = asString(data.request_id);
+                if (!requestId) return;
+                setItems((prev) => [
+                    ...prev,
+                    {
+                        id: `perm-${requestId}`,
+                        kind: 'permission',
+                        requestId,
+                        title: asString(data.title, 'Permission requested'),
+                        options: asPermissionOptions(data.options),
+                        resolved: false,
+                    },
+                ]);
+                return;
+            }
+
+            if (type === 'turn_complete') {
+                setIsBusy(false);
+                return;
+            }
+
+            if (type === 'studio_invalidate') {
+                invalidateStudioResources(data.resources);
+                return;
+            }
+
+            if (type === 'error') {
+                setIsBusy(false);
+                setItems((prev) => [
+                    ...prev,
+                    {
+                        id: `err-${Date.now()}-${prev.length}`,
+                        kind: 'error',
+                        message: asString(data.message, 'Agent error'),
+                    },
+                ]);
+            }
+        },
+        [invalidateStudioResources]
+    );
+
+    const { sendJsonMessage, readyState } = useWebSocket(wsUrl, {
+        shouldReconnect: () => false,
+        onMessage: (messageEvent) => {
+            try {
+                const parsed: unknown = JSON.parse(String(messageEvent.data));
+                if (typeof parsed === 'object' && parsed !== null && 'type' in parsed) {
+                    handleServerEvent(parsed as AgentServerEventMessage);
+                }
+            } catch {
+                // Ignore malformed frames
+            }
+        },
+    });
+
+    const startSession = useCallback(
+        async (agentId = selectedAgentId) => {
+            setItems([]);
+            setIsBusy(false);
+            const created = await createSessionMutation.mutateAsync({
+                params: { path: { project_id: projectId } },
+                body: { agent_id: agentId },
+            });
+            setSelectedAgentId(created.agent_id);
+            setAgentName(created.agent_name);
+            setSessionId(created.id);
+        },
+        [createSessionMutation, projectId, selectedAgentId]
+    );
+
+    const closeSession = useCallback(async () => {
+        if (!sessionId) {
+            return;
+        }
+        const current = sessionId;
+        setSessionId(null);
+        setIsBusy(false);
+        await closeSessionMutation.mutateAsync({
+            params: { path: { project_id: projectId, session_id: current } },
+        });
+    }, [closeSessionMutation, projectId, sessionId]);
+
+    const sendPrompt = useCallback(
+        (text: string, context: Record<string, string | undefined> = {}) => {
+            const trimmed = text.trim();
+            if (!trimmed || !sessionId || readyState !== ReadyState.OPEN) {
+                return;
+            }
+            setItems((prev) => [...prev, { id: `user-${Date.now()}-${prev.length}`, kind: 'user', text: trimmed }]);
+            setIsBusy(true);
+            sendJsonMessage({
+                type: 'prompt',
+                text: trimmed,
+                context,
+            });
+        },
+        [readyState, sendJsonMessage, sessionId]
+    );
+
+    const cancelTurn = useCallback(() => {
+        if (!sessionId || readyState !== ReadyState.OPEN) {
+            return;
+        }
+        sendJsonMessage({ type: 'cancel' });
+    }, [readyState, sendJsonMessage, sessionId]);
+
+    const respondPermission = useCallback(
+        (requestId: string, optionId: string | null) => {
+            if (!sessionId || readyState !== ReadyState.OPEN) {
+                return;
+            }
+            sendJsonMessage({
+                type: 'permission_response',
+                request_id: requestId,
+                option_id: optionId,
+            });
+            setItems((prev) =>
+                prev.map((item) =>
+                    item.kind === 'permission' && item.requestId === requestId
+                        ? { ...item, resolved: true, resolvedOptionId: optionId }
+                        : item
+                )
+            );
+        },
+        [readyState, sendJsonMessage, sessionId]
+    );
+
+    return {
+        agents: agentsQuery.data ?? [],
+        isLoadingAgents: agentsQuery.isPending,
+        selectedAgentId,
+        setSelectedAgentId,
+        sessionId,
+        agentName,
+        items,
+        isBusy,
+        isStarting: createSessionMutation.isPending,
+        startError: createSessionMutation.error,
+        isConnected: readyState === ReadyState.OPEN,
+        startSession,
+        closeSession,
+        sendPrompt,
+        cancelTurn,
+        respondPermission,
+    };
+};

@@ -7,6 +7,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from loguru import logger
 
+from agents.manager import AcpSessionManager
+from agents.mcp_server import AuthenticatedMcpAsgiApp, create_studio_mcp_server
 from api.dependencies import get_robot_catalog_service
 from core.logging import setup_logging, setup_uvicorn_logging
 from core.security import get_ssh_feature_availability
@@ -90,6 +92,21 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     # process, not a session worker, so it outlives sessions; stopped below.
     app.state.simulation_manager = SimulationManager(get_robot_catalog_service().registry)
 
+    # Local ACP agent session manager and project-scoped Studio MCP server.
+    acp_session_manager = AcpSessionManager(settings=settings)
+    studio_mcp_server = create_studio_mcp_server(
+        camera_claim_registry=app.state.camera_claim_registry,
+        on_invalidate=acp_session_manager.notify_invalidate,
+        settings=settings,
+    )
+    mcp_starlette_app = studio_mcp_server.streamable_http_app(
+        streamable_http_path="/",
+        stateless_http=True,
+        json_response=True,
+    )
+    app.state.acp_session_manager = acp_session_manager
+    app.state.mcp_asgi_app = AuthenticatedMcpAsgiApp(mcp_starlette_app, acp_session_manager.resolve_mcp_token)
+
     # Fail the SSH remote-trainer feature closed if it is bound to a
     # non-loopback address: the feature has no authentication model, so a
     # network-exposed instance would let anyone who can reach the API execute
@@ -125,12 +142,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     # trainer and must not delay the server accepting requests.
     app.state.remote_trainer_tunnel_startup_task = asyncio.create_task(_start_remote_trainer_tunnels())
 
-    yield
+    async with studio_mcp_server.session_manager.run():
+        yield
 
     # Shutdown
     logger.info(f"Shutting down {settings.app_name} application...")
     app.state.remote_trainer_tunnel_startup_task.cancel()
     await remote_trainer_tunnel_manager.stop_all()
+    await app.state.acp_session_manager.shutdown()
     await app.state.simulation_manager.shutdown()
 
     # We might want to shutdown the hardware manager too, though releasing workers should handle it.
