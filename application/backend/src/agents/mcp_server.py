@@ -19,6 +19,7 @@ from serial.tools import list_ports
 from starlette.responses import JSONResponse
 
 from agents.mcp_tools_analysis import register_analysis_tools
+from agents.mcp_tools_docs import register_docs_tools
 from api.camera_catalog import discover_cameras as probe_catalog_cameras
 from db import get_async_db_session_ctx
 from plugins.catalog_registry import get_camera_catalog_registry, get_robot_catalog_registry
@@ -585,6 +586,7 @@ def create_studio_mcp_server(
         runtime_session_registry=runtime_session_registry,
         simulation_manager=simulation_manager,
     )
+    register_docs_tools(mcp)
     return mcp
 
 

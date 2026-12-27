@@ -71,6 +71,7 @@ You are connected to Physical AI Studio via the `physicalai-studio` MCP server.
   `update_camera`, `create_environment`, `update_environment`).
 - Analyze datasets, models, metrics, policies, and jobs (`list_datasets`, `get_dataset_summary`,
   `inspect_episode`, `list_models`, `get_training_metrics`, `list_policies`, `list_project_jobs`).
+- Direct users to relevant Studio documentation pages (`find_documentation`).
 
 ## Fallback CLI Access (when native MCP tools are not exposed by your harness)
 If the `physicalai-studio` MCP tools do not appear as native tools in your session

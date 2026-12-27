@@ -403,6 +403,7 @@ async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
             "list_models",
             "get_training_metrics",
             "list_project_jobs",
+            "find_documentation",
         }.issubset(tool_names)
 
         logs_resp = await client.post(
@@ -704,3 +705,17 @@ def test_inline_qwen_think_and_tool_call_stream_parser() -> None:
     assert len(parser.parsed_tool_calls) == 1
     assert parser.parsed_tool_calls[0]["function"]["name"] == "diagnose_usb_connections"
     assert parser.parsed_tool_calls[0]["function"]["arguments"] == '{"selector": null, "tree": true}'
+
+
+def test_find_documentation_search() -> None:
+    from agents.mcp_tools_docs import search_documentation
+
+    usb_res = search_documentation(query="usb permission troubleshooting")
+    assert usb_res["wip"] is True
+    assert usb_res["matches"][0]["path"] == "how-to/troubleshooting.md"
+
+    ssh_res = search_documentation(query="ssh remote training", section="how-to")
+    assert any(m["path"] == "how-to/remote-training/ssh.md" for m in ssh_res["matches"])
+
+    dev_res = search_documentation(section="development")
+    assert all(m["section"] == "development" for m in dev_res["matches"])
