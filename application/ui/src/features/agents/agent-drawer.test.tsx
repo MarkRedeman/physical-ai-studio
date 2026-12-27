@@ -87,7 +87,7 @@ describe('AgentDrawer', () => {
 
         expect(await screen.findByText('Debug SO-101 USB port')).toBeInTheDocument();
 
-        await user.click(screen.getByRole('button', { name: /resume/i }));
+        await user.click(screen.getByRole('button', { name: 'Resume Debug SO-101 USB port' }));
         expect(lastCreateBody).toEqual({ agent_id: 'opencode', resume_session_id: 'prev-1' });
 
         const modelSelect = await screen.findByLabelText('Model');
@@ -100,6 +100,86 @@ describe('AgentDrawer', () => {
             config_id: 'model',
             value: 'model-b',
         });
+    });
+
+    it('shows a spinner only on the resumed session and deletes a session via the overflow menu', async () => {
+        let deletedSessionId: string | null = null;
+        const deferred: { resolve: () => void } = { resolve: () => undefined };
+
+        server.use(
+            http.get('/api/agents', () =>
+                HttpResponse.json([
+                    {
+                        id: 'opencode',
+                        name: 'OpenCode',
+                        description: 'Open-source coding agent',
+                        command: 'opencode acp',
+                        status: 'available',
+                        status_detail: '/usr/local/bin/opencode',
+                    },
+                ])
+            ),
+            http.get('/api/projects/{project_id}/agents/previous-sessions', () =>
+                HttpResponse.json([
+                    {
+                        session_id: 'prev-1',
+                        agent_id: 'opencode',
+                        title: 'First session',
+                        cwd: '/tmp/workspace',
+                    },
+                    {
+                        session_id: 'prev-2',
+                        agent_id: 'opencode',
+                        title: 'Second session',
+                        cwd: '/tmp/workspace',
+                    },
+                ])
+            ),
+            http.delete('/api/projects/{project_id}/agents/previous-sessions/{acp_session_id}', ({ params }) => {
+                deletedSessionId = params.acp_session_id;
+                return new HttpResponse(null, { status: 204 });
+            }),
+            http.post('/api/projects/{project_id}/agents/sessions', async () => {
+                await new Promise<void>((resolve) => {
+                    deferred.resolve = resolve;
+                });
+                return HttpResponse.json(
+                    {
+                        id: 'sess-1',
+                        project_id: PROJECT_ID,
+                        agent_id: 'opencode',
+                        agent_name: 'OpenCode',
+                        acp_session_id: 'prev-1',
+                        cwd: '/tmp/workspace',
+                        status: 'ready',
+                        created_at: '2026-12-27T00:00:00Z',
+                        config_options: [],
+                    },
+                    { status: 201 }
+                );
+            })
+        );
+
+        const user = userEvent.setup();
+        render(<AgentDrawer projectId={PROJECT_ID} onClose={() => undefined} />, {
+            route: `/projects/${PROJECT_ID}/robots`,
+            path: '/projects/:project_id/robots',
+        });
+
+        expect(await screen.findByText('First session')).toBeInTheDocument();
+
+        // Delete Second session via MoreMenu
+        await user.click(screen.getByRole('button', { name: 'Session options for Second session' }));
+        await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+        expect(deletedSessionId).toBe('prev-2');
+
+        // Start resuming First session and verify only First session shows a spinner
+        await user.click(screen.getByRole('button', { name: 'Resume First session' }));
+        expect(await screen.findByLabelText('Resuming First session')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Resuming Second session')).not.toBeInTheDocument();
+
+        deferred.resolve();
+        expect(await screen.findByLabelText(/agent prompt/i)).toBeInTheDocument();
     });
 
     it('shows a diagnostic message when the OpenCode binary is missing', async () => {

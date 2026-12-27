@@ -89,6 +89,36 @@ async def list_previous_agent_sessions(
         return []
 
 
+@router.delete(
+    "/api/projects/{project_id}/agents/previous-sessions/{acp_session_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_previous_agent_session(
+    project_id: UUID,
+    acp_session_id: str,
+    manager: AcpSessionManagerDep,
+    project_service: ProjectServiceDep,
+    settings: SettingsDep,
+    agent_id: str = "opencode",
+) -> None:
+    """Delete a previously saved ACP session persisted by the agent."""
+    _ensure_loopback(settings.host)
+    await project_service.get_project_by_id(project_id)
+    try:
+        await manager.delete_previous_session(
+            project_id=project_id,
+            acp_session_id=acp_session_id,
+            agent_id=agent_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.warning("Failed to delete previous session {} for agent {}: {}", acp_session_id, agent_id, exc)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Failed to delete session: {exc}") from exc
+
+
 @router.post("/api/projects/{project_id}/agents/sessions", status_code=status.HTTP_201_CREATED)
 async def create_agent_session(
     project_id: UUID,

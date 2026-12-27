@@ -1,6 +1,18 @@
 import { KeyboardEvent, useEffect, useRef, useState } from 'react';
 
-import { Button, Flex, Heading, Loading, Text } from '@geti-ui/ui';
+import {
+    ActionButton,
+    Button,
+    Flex,
+    Heading,
+    Item,
+    Loading,
+    Menu,
+    MenuTrigger,
+    ProgressCircle,
+    Text,
+} from '@geti-ui/ui';
+import { MoreMenu, Play } from '@geti-ui/ui/icons';
 import { useLocation } from 'react-router';
 
 import { AgentMarkdown } from './agent-markdown';
@@ -90,9 +102,11 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
         configOptions,
         items,
         isBusy,
-        isStarting,
+        startingTarget,
+        deletingSessionId,
         isConnected,
         startSession,
+        deletePreviousSession,
         closeSession,
         sendPrompt,
         cancelTurn,
@@ -144,29 +158,6 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
                 </Flex>
             </div>
 
-            {sessionId && configOptions.length > 0 ? (
-                <div className={classes.configBar}>
-                    {configOptions.map((opt) => (
-                        <label key={opt.id} className={classes.configField}>
-                            <span className={classes.configLabel}>{opt.name}</span>
-                            <select
-                                aria-label={opt.name}
-                                className={classes.configSelect}
-                                value={opt.current_value}
-                                disabled={!isConnected || isBusy}
-                                onChange={(e) => setConfigOption(opt.id, e.target.value)}
-                            >
-                                {opt.options.map((choice) => (
-                                    <option key={choice.value} value={choice.value}>
-                                        {choice.name}
-                                    </option>
-                                ))}
-                            </select>
-                        </label>
-                    ))}
-                </div>
-            ) : null}
-
             <div className={classes.messages}>
                 {isLoadingAgents ? (
                     <Loading mode='inline' />
@@ -180,7 +171,8 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
                             <>
                                 <Button
                                     variant='accent'
-                                    isPending={isStarting}
+                                    isPending={startingTarget === 'new'}
+                                    isDisabled={startingTarget !== null && startingTarget !== 'new'}
                                     onPress={() => void startSession(activeAgent.id)}
                                 >
                                     Start {activeAgent.name} session
@@ -191,27 +183,67 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
                                         <Heading level={5} margin={0}>
                                             Previous sessions
                                         </Heading>
-                                        {previousSessions.map((prev) => (
-                                            <div key={prev.session_id} className={classes.previousSessionRow}>
-                                                <div className={classes.previousSessionMeta}>
-                                                    <span className={classes.previousSessionTitle}>
-                                                        {prev.title || prev.session_id}
-                                                    </span>
-                                                    {prev.updated_at ? (
-                                                        <span className={classes.previousSessionDate}>
-                                                            {new Date(prev.updated_at).toLocaleString()}
-                                                        </span>
-                                                    ) : null}
+                                        {previousSessions.map((prev) => {
+                                            const label = prev.title || prev.session_id;
+                                            const isResumingThis = startingTarget === prev.session_id;
+                                            const isDeletingThis = deletingSessionId === prev.session_id;
+                                            const isRowDisabled =
+                                                (startingTarget !== null && !isResumingThis) || isDeletingThis;
+
+                                            return (
+                                                <div key={prev.session_id} className={classes.previousSessionRow}>
+                                                    <div className={classes.previousSessionMeta}>
+                                                        <span className={classes.previousSessionTitle}>{label}</span>
+                                                        {prev.updated_at ? (
+                                                            <span className={classes.previousSessionDate}>
+                                                                {new Date(prev.updated_at).toLocaleString()}
+                                                            </span>
+                                                        ) : null}
+                                                    </div>
+                                                    <Flex alignItems='center' gap='size-50'>
+                                                        <ActionButton
+                                                            isQuiet
+                                                            aria-label={`Resume ${label}`}
+                                                            isDisabled={isRowDisabled || isResumingThis}
+                                                            onPress={() =>
+                                                                void startSession(activeAgent.id, prev.session_id)
+                                                            }
+                                                        >
+                                                            {isResumingThis ? (
+                                                                <ProgressCircle
+                                                                    size='S'
+                                                                    isIndeterminate
+                                                                    aria-label={`Resuming ${label}`}
+                                                                />
+                                                            ) : (
+                                                                <Play />
+                                                            )}
+                                                        </ActionButton>
+                                                        <MenuTrigger>
+                                                            <ActionButton
+                                                                isQuiet
+                                                                aria-label={`Session options for ${label}`}
+                                                                isDisabled={startingTarget !== null || isDeletingThis}
+                                                            >
+                                                                <MoreMenu />
+                                                            </ActionButton>
+                                                            <Menu
+                                                                onAction={(key) => {
+                                                                    if (key === 'delete') {
+                                                                        void deletePreviousSession(
+                                                                            prev.session_id,
+                                                                            activeAgent.id
+                                                                        );
+                                                                    }
+                                                                }}
+                                                            >
+                                                                <Item key='delete'>Delete</Item>
+                                                            </Menu>
+                                                        </MenuTrigger>
+                                                    </Flex>
                                                 </div>
-                                                <Button
-                                                    variant='secondary'
-                                                    isPending={isStarting}
-                                                    onPress={() => void startSession(activeAgent.id, prev.session_id)}
-                                                >
-                                                    Resume
-                                                </Button>
-                                            </div>
-                                        ))}
+                                            );
+                                        })}
                                     </div>
                                 ) : null}
                             </>
@@ -247,6 +279,28 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
                         onKeyDown={handleKeyDown}
                         disabled={!isConnected || isBusy}
                     />
+                    {configOptions.length > 0 ? (
+                        <div className={classes.configBar}>
+                            {configOptions.map((opt) => (
+                                <label key={opt.id} className={classes.configField}>
+                                    <span className={classes.configLabel}>{opt.name}</span>
+                                    <select
+                                        aria-label={opt.name}
+                                        className={classes.configSelect}
+                                        value={opt.current_value}
+                                        disabled={!isConnected || isBusy}
+                                        onChange={(e) => setConfigOption(opt.id, e.target.value)}
+                                    >
+                                        {opt.options.map((choice) => (
+                                            <option key={choice.value} value={choice.value}>
+                                                {choice.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </label>
+                            ))}
+                        </div>
+                    ) : null}
                     <Flex justifyContent='end' gap='size-100'>
                         {isBusy ? (
                             <Button variant='negative' onPress={cancelTurn}>

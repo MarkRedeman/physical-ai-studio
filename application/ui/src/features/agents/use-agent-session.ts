@@ -99,6 +99,8 @@ export const useAgentSession = (projectId: string) => {
     const [configOptions, setConfigOptions] = useState<AgentConfigOption[]>([]);
     const [items, setItems] = useState<AgentChatItem[]>([]);
     const [isBusy, setIsBusy] = useState(false);
+    const [startingTarget, setStartingTarget] = useState<string | null>(null);
+    const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
 
     const agentsQuery = $api.useQuery('get', '/api/agents');
     const activeAgentAvailable = (agentsQuery.data ?? []).some(
@@ -120,6 +122,10 @@ export const useAgentSession = (projectId: string) => {
 
     const createSessionMutation = $api.useMutation('post', '/api/projects/{project_id}/agents/sessions');
     const closeSessionMutation = $api.useMutation('delete', '/api/projects/{project_id}/agents/sessions/{session_id}');
+    const deletePreviousSessionMutation = $api.useMutation(
+        'delete',
+        '/api/projects/{project_id}/agents/previous-sessions/{acp_session_id}'
+    );
 
     const wsUrl = useMemo(() => {
         if (!sessionId) {
@@ -336,19 +342,48 @@ export const useAgentSession = (projectId: string) => {
         async (agentId = selectedAgentId, resumeSessionId?: string) => {
             setItems([]);
             setIsBusy(false);
-            const created = await createSessionMutation.mutateAsync({
-                params: { path: { project_id: projectId } },
-                body: {
-                    agent_id: agentId,
-                    ...(resumeSessionId ? { resume_session_id: resumeSessionId } : {}),
-                },
-            });
-            setSelectedAgentId(created.agent_id);
-            setAgentName(created.agent_name);
-            setConfigOptions(asConfigOptions(created.config_options));
-            setSessionId(created.id);
+            setStartingTarget(resumeSessionId ?? 'new');
+            try {
+                const created = await createSessionMutation.mutateAsync({
+                    params: { path: { project_id: projectId } },
+                    body: {
+                        agent_id: agentId,
+                        ...(resumeSessionId ? { resume_session_id: resumeSessionId } : {}),
+                    },
+                });
+                setSelectedAgentId(created.agent_id);
+                setAgentName(created.agent_name);
+                setConfigOptions(asConfigOptions(created.config_options));
+                setSessionId(created.id);
+            } finally {
+                setStartingTarget(null);
+            }
         },
         [createSessionMutation, projectId, selectedAgentId]
+    );
+
+    const deletePreviousSession = useCallback(
+        async (acpSessionId: string, agentId = selectedAgentId) => {
+            setDeletingSessionId(acpSessionId);
+            try {
+                await deletePreviousSessionMutation.mutateAsync({
+                    params: {
+                        path: { project_id: projectId, acp_session_id: acpSessionId },
+                        query: { agent_id: agentId },
+                    },
+                });
+                void queryClient.invalidateQueries({
+                    queryKey: [
+                        'get',
+                        '/api/projects/{project_id}/agents/previous-sessions',
+                        { params: { path: { project_id: projectId }, query: { agent_id: agentId } } },
+                    ],
+                });
+            } finally {
+                setDeletingSessionId(null);
+            }
+        },
+        [deletePreviousSessionMutation, projectId, queryClient, selectedAgentId]
     );
 
     const closeSession = useCallback(async () => {
@@ -445,10 +480,12 @@ export const useAgentSession = (projectId: string) => {
         configOptions,
         items,
         isBusy,
-        isStarting: createSessionMutation.isPending,
+        startingTarget,
+        deletingSessionId,
         startError: createSessionMutation.error,
         isConnected: readyState === ReadyState.OPEN,
         startSession,
+        deletePreviousSession,
         closeSession,
         sendPrompt,
         cancelTurn,

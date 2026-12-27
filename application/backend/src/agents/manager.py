@@ -431,6 +431,49 @@ class AcpSessionManager:
             resp = await conn.list_sessions(cwd=str(workspace))
             return self._format_previous_sessions(agent_id, resp.sessions)
 
+    async def delete_previous_session(
+        self,
+        project_id: UUID,
+        acp_session_id: str,
+        agent_id: str = "opencode",
+    ) -> None:
+        """Delete a previously saved ACP session via the agent's `session/delete` method."""
+        definition = self._registry.get(agent_id)
+        if definition is None:
+            raise ValueError(f"Unknown agent '{agent_id}'.")
+
+        workspace = self._prepare_workspace(project_id)
+
+        # If an active Studio session is currently holding this ACP session, close it first.
+        for active in list(self._sessions.values()):
+            if active.project_id == project_id and active.acp_session_id == acp_session_id:
+                await self._teardown_session(active)
+
+        # Reuse another active connection for this project & agent if available.
+        for active in self._sessions.values():
+            if active.project_id == project_id and active.definition.id == agent_id:
+                await active.conn.delete_session(session_id=acp_session_id)
+                return
+
+        binary_path = self._registry.resolve_binary(definition)
+        if binary_path is None:
+            raise FileNotFoundError(f"Agent executable '{definition.binary}' was not found on PATH.")
+
+        async with acp.spawn_agent_process(
+            _StudioAcpClient(),  # type: ignore[arg-type]
+            binary_path,
+            *definition.args,
+            cwd=str(workspace),
+        ) as (conn, _proc):
+            init_resp = await conn.initialize(
+                protocol_version=acp.PROTOCOL_VERSION,
+                client_info=Implementation(name="physicalai-studio", version=self._settings.version),
+            )
+            session_caps = init_resp.agent_capabilities.session_capabilities if init_resp.agent_capabilities else None
+            if session_caps is None or getattr(session_caps, "delete", None) is None:
+                raise ValueError(f"Agent '{definition.id}' does not support deleting sessions.")
+            await conn.delete_session(session_id=acp_session_id)
+
     @staticmethod
     def _format_previous_sessions(agent_id: str, sessions: list[Any]) -> list[PreviousAgentSessionInfo]:
         return [

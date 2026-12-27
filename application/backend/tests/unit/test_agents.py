@@ -29,6 +29,7 @@ _MOCK_ACP_AGENT_SCRIPT = textwrap.dedent(
     from acp.schema import (
         AgentCapabilities,
         AgentMessageChunk,
+        DeleteSessionResponse,
         FileEditToolCallContent,
         Implementation,
         InitializeResponse,
@@ -41,6 +42,7 @@ _MOCK_ACP_AGENT_SCRIPT = textwrap.dedent(
         SessionCapabilities,
         SessionConfigOptionSelect,
         SessionConfigSelectOption,
+        SessionDeleteCapabilities,
         SessionInfo,
         SessionListCapabilities,
         SetSessionConfigOptionResponse,
@@ -56,6 +58,7 @@ _MOCK_ACP_AGENT_SCRIPT = textwrap.dedent(
         def __init__(self) -> None:
             self._conn = None
             self._model = "model-a"
+            self._deleted: set[str] = set()
 
         def on_connect(self, conn) -> None:
             self._conn = conn
@@ -81,17 +84,23 @@ _MOCK_ACP_AGENT_SCRIPT = textwrap.dedent(
                 agent_capabilities=AgentCapabilities(
                     load_session=True,
                     mcp_capabilities=McpCapabilities(http=True),
-                    session_capabilities=SessionCapabilities(list=SessionListCapabilities()),
+                    session_capabilities=SessionCapabilities(
+                        list=SessionListCapabilities(),
+                        delete=SessionDeleteCapabilities(),
+                    ),
                 ),
                 agent_info=Implementation(name="MockACP", version="0.1.0"),
             )
 
         async def list_sessions(self, cwd=None, **kwargs):
-            return ListSessionsResponse(
-                sessions=[
-                    SessionInfo(session_id="prev-sess-1", cwd=cwd or "/tmp", title="Camera debug"),
-                ]
-            )
+            sessions = []
+            if "prev-sess-1" not in self._deleted:
+                sessions.append(SessionInfo(session_id="prev-sess-1", cwd=cwd or "/tmp", title="Camera debug"))
+            return ListSessionsResponse(sessions=sessions)
+
+        async def delete_session(self, session_id: str, **kwargs):
+            self._deleted.add(session_id)
+            return DeleteSessionResponse()
 
         async def new_session(self, cwd: str, mcp_servers=None, **kwargs):
             return NewSessionResponse(session_id="mock-sess-1", config_options=self._config_options())
@@ -270,6 +279,11 @@ async def test_acp_session_manager_prompt_and_permission_roundtrip(tmp_path: Pat
         assert [e.type for e in resumed.history] == ["user_message_chunk", "agent_message_chunk"]
         assert resumed.history[0].data["text"] == "Previous question"
         assert resumed.history[1].data["text"] == "Previous answer"
+
+        # Deleting a previous session
+        await manager.delete_previous_session(project_id=project_id, acp_session_id="prev-sess-1", agent_id="mock")
+        remaining = await manager.list_previous_sessions(project_id=project_id, agent_id="mock")
+        assert remaining == []
     finally:
         await manager.shutdown()
 
