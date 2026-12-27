@@ -3,6 +3,7 @@ import { KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { Button, Flex, Heading, Loading, Text } from '@geti-ui/ui';
 import { useLocation } from 'react-router';
 
+import { AgentMarkdown } from './agent-markdown';
 import { AgentChatItem } from './types';
 import { useAgentSession } from './use-agent-session';
 
@@ -30,10 +31,10 @@ const ChatItemView = ({
                 {item.thought ? (
                     <details className={classes.thoughtDetails}>
                         <summary>Reasoning</summary>
-                        <div>{item.thought}</div>
+                        <AgentMarkdown content={item.thought} />
                     </details>
                 ) : null}
-                <div>{item.text || '...'}</div>
+                {item.text ? <AgentMarkdown content={item.text} /> : <div>...</div>}
             </div>
         );
     }
