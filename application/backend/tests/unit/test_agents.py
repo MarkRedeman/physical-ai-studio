@@ -677,3 +677,30 @@ def test_dataset_and_model_analysis_helpers(tmp_path: Path) -> None:
     assert summary["summary"]["train_loss"]["last"] == 0.4
     assert summary["summary"]["val_loss"]["min"] == 0.5
     assert len(summary["samples"]) == 2
+
+
+def test_inline_qwen_think_and_tool_call_stream_parser() -> None:
+    from agents.builtin_agent import _InlineTagStreamParser
+
+    parser = _InlineTagStreamParser()
+    # Feed split across awkward token boundaries
+    chunks = [
+        "<th",
+        "ink>Let me check USB ",
+        "ports.</thi",
+        "nk>\n\n<tool_",
+        'call> {"name": "diagnose_usb_connections", "arguments": {"selector": null, "tree": true}} </tool',
+        "_call>Done!",
+    ]
+    events: list[tuple[str, str]] = []
+    for c in chunks:
+        events.extend(parser.feed(c))
+    events.extend(parser.flush())
+
+    thought = "".join(text for kind, text in events if kind == "thought")
+    visible = "".join(text for kind, text in events if kind == "text").strip()
+    assert thought == "Let me check USB ports."
+    assert visible == "Done!"
+    assert len(parser.parsed_tool_calls) == 1
+    assert parser.parsed_tool_calls[0]["function"]["name"] == "diagnose_usb_connections"
+    assert parser.parsed_tool_calls[0]["function"]["arguments"] == '{"selector": null, "tree": true}'

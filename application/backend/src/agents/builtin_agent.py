@@ -19,6 +19,7 @@ import httpx
 from acp.schema import (
     AgentCapabilities,
     AgentMessageChunk,
+    AgentThoughtChunk,
     DeleteSessionResponse,
     Implementation,
     InitializeResponse,
@@ -77,6 +78,128 @@ class _AssistantSession:
     title: str | None = None
     updated_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     messages: list[dict[str, Any]] = field(default_factory=list)
+
+
+_OPEN_TAGS: tuple[tuple[str, str], ...] = (
+    ("<think>", "think"),
+    ("<tool_call>", "tool_call"),
+)
+_CLOSE_TAGS: dict[str, str] = {
+    "think": "</think>",
+    "tool_call": "</tool_call>",
+}
+_MAX_TAG_LEN = max(len(t) for t, _ in _OPEN_TAGS)
+
+
+class _InlineTagStreamParser:
+    """Incrementally separates <think> and <tool_call> blocks from streamed assistant text."""
+
+    def __init__(self) -> None:
+        self._state: str = "text"
+        self._buf: str = ""
+        self._tool_buf: list[str] = []
+        self.parsed_tool_calls: list[dict[str, Any]] = []
+
+    def feed(self, chunk: str) -> list[tuple[str, str]]:
+        self._buf += chunk
+        return self._drain(flush=False)
+
+    def flush(self) -> list[tuple[str, str]]:
+        return self._drain(flush=True)
+
+    def _drain(self, *, flush: bool) -> list[tuple[str, str]]:
+        events: list[tuple[str, str]] = []
+        while self._buf:
+            progressed = (
+                self._drain_text(events, flush=flush)
+                if self._state == "text"
+                else self._drain_tagged(events, flush=flush)
+            )
+            if not progressed:
+                break
+        return events
+
+    def _drain_text(self, events: list[tuple[str, str]], *, flush: bool) -> bool:
+        next_pos = -1
+        matched_tag = ""
+        next_state = ""
+        for tag, state in _OPEN_TAGS:
+            pos = self._buf.find(tag)
+            if pos != -1 and (next_pos == -1 or pos < next_pos):
+                next_pos = pos
+                matched_tag = tag
+                next_state = state
+
+        if next_pos != -1:
+            if next_pos > 0:
+                events.append(("text", self._buf[:next_pos]))
+            self._buf = self._buf[next_pos + len(matched_tag) :]
+            self._state = next_state
+            if next_state == "tool_call":
+                self._tool_buf = []
+            return True
+
+        if flush:
+            events.append(("text", self._buf))
+            self._buf = ""
+            return False
+
+        safe = len(self._buf) - (_MAX_TAG_LEN - 1)
+        if safe > 0:
+            events.append(("text", self._buf[:safe]))
+            self._buf = self._buf[safe:]
+        return False
+
+    def _drain_tagged(self, events: list[tuple[str, str]], *, flush: bool) -> bool:
+        close_tag = _CLOSE_TAGS[self._state]
+        end_pos = self._buf.find(close_tag)
+        if end_pos != -1:
+            self._append_tagged_segment(events, self._buf[:end_pos], complete=True)
+            self._buf = self._buf[end_pos + len(close_tag) :]
+            self._state = "text"
+            return True
+
+        if flush:
+            self._append_tagged_segment(events, self._buf, complete=True)
+            self._buf = ""
+            return False
+
+        safe = len(self._buf) - (len(close_tag) - 1)
+        if safe > 0:
+            self._append_tagged_segment(events, self._buf[:safe], complete=False)
+            self._buf = self._buf[safe:]
+        return False
+
+    def _append_tagged_segment(self, events: list[tuple[str, str]], segment: str, *, complete: bool) -> None:
+        if self._state == "think":
+            if segment:
+                events.append(("thought", segment))
+            return
+        self._tool_buf.append(segment)
+        if complete:
+            self._record_tool_call("".join(self._tool_buf))
+            self._tool_buf = []
+
+    def _record_tool_call(self, raw_body: str) -> None:
+        stripped = raw_body.strip()
+        if not stripped:
+            return
+        try:
+            parsed = json.loads(stripped)
+        except json.JSONDecodeError:
+            logger.debug("Ignoring malformed inline <tool_call> block: {}", stripped[:200])
+            return
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("name"), str):
+            return
+        arguments = parsed.get("arguments", {})
+        args_str = arguments if isinstance(arguments, str) else json.dumps(arguments)
+        self.parsed_tool_calls.append(
+            {
+                "id": f"inline_{uuid4().hex[:8]}",
+                "type": "function",
+                "function": {"name": parsed["name"], "arguments": args_str},
+            }
+        )
 
 
 def _extract_prompt_text(prompt: list[Any]) -> str:
@@ -350,6 +473,33 @@ class BuiltinStudioAgent:
         except Exception:
             return []
 
+    async def _emit_parsed_events(
+        self,
+        session_id: str,
+        events: list[tuple[str, str]],
+        content_parts: list[str],
+    ) -> None:
+        for kind, text in events:
+            if not text:
+                continue
+            if kind == "thought":
+                await self._conn.session_update(
+                    session_id=session_id,
+                    update=AgentThoughtChunk(
+                        session_update="agent_thought_chunk",
+                        content=TextContentBlock(type="text", text=text),
+                    ),
+                )
+            else:
+                content_parts.append(text)
+                await self._conn.session_update(
+                    session_id=session_id,
+                    update=AgentMessageChunk(
+                        session_update="agent_message_chunk",
+                        content=TextContentBlock(type="text", text=text),
+                    ),
+                )
+
     async def _consume_sse_stream(
         self,
         resp: httpx.Response,
@@ -357,6 +507,7 @@ class BuiltinStudioAgent:
     ) -> tuple[str, list[dict[str, Any]]]:
         content_parts: list[str] = []
         tool_calls_by_index: dict[int, dict[str, Any]] = {}
+        parser = _InlineTagStreamParser()
 
         async for line in resp.aiter_lines():
             if session_id in self._cancelled:
@@ -370,16 +521,15 @@ class BuiltinStudioAgent:
             if not choices:
                 continue
             delta = choices[0].get("delta") or {}
+
+            reasoning = delta.get("reasoning_content") or delta.get("reasoning")
+            if isinstance(reasoning, str) and reasoning:
+                await self._emit_parsed_events(session_id, [("thought", reasoning)], content_parts)
+
             token = delta.get("content")
             if isinstance(token, str) and token:
-                content_parts.append(token)
-                await self._conn.session_update(
-                    session_id=session_id,
-                    update=AgentMessageChunk(
-                        session_update="agent_message_chunk",
-                        content=TextContentBlock(type="text", text=token),
-                    ),
-                )
+                await self._emit_parsed_events(session_id, parser.feed(token), content_parts)
+
             for tc_delta in delta.get("tool_calls") or []:
                 idx = int(tc_delta.get("index", 0))
                 acc = tool_calls_by_index.setdefault(
@@ -394,7 +544,12 @@ class BuiltinStudioAgent:
                 if fn_delta.get("arguments"):
                     acc["function"]["arguments"] += str(fn_delta["arguments"])
 
-        return "".join(content_parts), [tool_calls_by_index[i] for i in sorted(tool_calls_by_index)]
+        await self._emit_parsed_events(session_id, parser.flush(), content_parts)
+
+        ordered_tools = [tool_calls_by_index[i] for i in sorted(tool_calls_by_index)]
+        if not ordered_tools and parser.parsed_tool_calls:
+            ordered_tools = parser.parsed_tool_calls
+        return "".join(content_parts).strip(), ordered_tools
 
     async def _stream_chat_completion(
         self,
@@ -427,16 +582,21 @@ class BuiltinStudioAgent:
             if not choices:
                 return "", []
             message = choices[0].get("message") or {}
-            text = str(message.get("content") or "")
-            if text:
-                await self._conn.session_update(
-                    session_id=session.session_id,
-                    update=AgentMessageChunk(
-                        session_update="agent_message_chunk",
-                        content=TextContentBlock(type="text", text=text),
-                    ),
-                )
-            return text, list(message.get("tool_calls") or [])
+            content_parts: list[str] = []
+            reasoning = message.get("reasoning_content") or message.get("reasoning")
+            if isinstance(reasoning, str) and reasoning:
+                await self._emit_parsed_events(session.session_id, [("thought", reasoning)], content_parts)
+
+            parser = _InlineTagStreamParser()
+            raw_text = str(message.get("content") or "")
+            if raw_text:
+                await self._emit_parsed_events(session.session_id, parser.feed(raw_text), content_parts)
+                await self._emit_parsed_events(session.session_id, parser.flush(), content_parts)
+
+            tool_calls = list(message.get("tool_calls") or [])
+            if not tool_calls and parser.parsed_tool_calls:
+                tool_calls = parser.parsed_tool_calls
+            return "".join(content_parts).strip(), tool_calls
 
     async def _execute_tool_call(self, session: _AssistantSession, tool_call: dict[str, Any]) -> dict[str, Any]:
         call_id = str(tool_call.get("id") or uuid4().hex[:8])
