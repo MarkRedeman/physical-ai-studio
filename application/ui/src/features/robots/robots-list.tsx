@@ -8,6 +8,7 @@ import { $api } from '../../api/client';
 import { getApiErrorMessage, isResourceInUseError } from '../../api/errors';
 import { SchemaRuntimeSessionInfo } from '../../api/openapi-spec';
 import { paths } from '../../paths';
+import { useAgentDrawer } from '../agents/agent-drawer-context';
 import { useProjectId } from '../projects/use-project';
 import { sessionForRobot, useRuntimeSessions } from '../runtime-sessions/runtime-sessions';
 import {
@@ -96,6 +97,7 @@ const MenuActions = ({
     simulationStatus: RobotSimulationStatus;
 }) => {
     const { project_id } = useProjectId();
+    const { askAgent } = useAgentDrawer();
     const deleteRobot = useDeleteRobot(robot);
     const stopSimulation = useStopSimulation(project_id);
     const simulationDialog = useSimulationDialog(robot);
@@ -131,6 +133,12 @@ const MenuActions = ({
                                 { onError: (error) => toast.negative(getApiErrorMessage(error) ?? 'Failed to stop.') }
                             );
                         }
+                        if (action === 'ask-agent') {
+                            askAgent(
+                                `Diagnose connection issues for robot "${robot.name}" (id: ${robot.id}) ` +
+                                    'and help me fix any configuration or USB issues.'
+                            );
+                        }
                         if (action === 'export-calibration') {
                             try {
                                 await exportCalibration(project_id, robot);
@@ -148,6 +156,7 @@ const MenuActions = ({
                         </Item>
                     )}
                     {isSO101 ? <Item key='export-calibration'>Export calibration</Item> : null}
+                    <Item key='ask-agent'>Ask Agent to diagnose</Item>
                     <Item key='delete'>Delete</Item>
                 </Menu>
             </MenuTrigger>

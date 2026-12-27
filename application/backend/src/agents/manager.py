@@ -62,7 +62,8 @@ _WORKSPACE_AGENTS_MD = """# Physical AI Studio Project Workspace
 You are connected to Physical AI Studio via the `physicalai-studio` MCP server.
 
 ## Available Capabilities
-- Inspect the active project (`get_project_overview`, `list_robot_catalog`, `list_camera_catalog`).
+- Manage projects (`list_projects`, `create_project`) and inspect the active project
+  (`get_project_overview`, `list_robot_catalog`, `list_camera_catalog`).
 - Diagnose hardware and connections (`discover_cameras`, `discover_serial_ports`,
   `diagnose_robot_connection`, `diagnose_camera_connection`, `diagnose_usb_connections`,
   `collect_usb_inventory`, `get_system_hardware`, `get_live_sessions`, `get_recent_logs`).
@@ -285,7 +286,7 @@ class ManagedAgentSession:
     """In-memory state for a running ACP agent subprocess and session."""
 
     id: str
-    project_id: UUID
+    project_id: UUID | None
     definition: AgentDefinition
     agent_name: str
     acp_session_id: str
@@ -390,10 +391,10 @@ class AcpSessionManager:
             enabled_ids=enabled_ids,
         )
 
-    def list_sessions(self, project_id: UUID) -> list[AgentSessionInfo]:
+    def list_sessions(self, project_id: UUID | None = None) -> list[AgentSessionInfo]:
         return [s.to_info() for s in self._sessions.values() if s.project_id == project_id]
 
-    def get_session(self, project_id: UUID, session_id: str) -> ManagedAgentSession | None:
+    def get_session(self, project_id: UUID | None, session_id: str) -> ManagedAgentSession | None:
         session = self._sessions.get(session_id)
         if session is None or session.project_id != project_id:
             return None
@@ -407,8 +408,12 @@ class AcpSessionManager:
         if session is not None:
             session.publish(AgentServerEvent(type="studio_invalidate", data={"resources": resources}))
 
-    def _prepare_workspace(self, project_id: UUID) -> Path:
-        workspace = self._settings.storage_dir / "projects" / str(project_id) / "workspace"
+    def _prepare_workspace(self, project_id: UUID | None) -> Path:
+        workspace = (
+            self._settings.storage_dir / "projects" / str(project_id) / "workspace"
+            if project_id is not None
+            else self._settings.storage_dir / "workspace"
+        )
         workspace.mkdir(parents=True, exist_ok=True)
         agents_md = workspace / "AGENTS.md"
         if not agents_md.exists() or agents_md.read_text(encoding="utf-8").startswith(
@@ -474,7 +479,7 @@ class AcpSessionManager:
 
     async def list_previous_sessions(
         self,
-        project_id: UUID,
+        project_id: UUID | None = None,
         agent_id: str = "opencode",
     ) -> list[PreviousAgentSessionInfo]:
         """Query the ACP agent for previous sessions in this project's workspace."""
@@ -517,7 +522,7 @@ class AcpSessionManager:
 
     async def delete_previous_session(
         self,
-        project_id: UUID,
+        project_id: UUID | None,
         acp_session_id: str,
         agent_id: str = "opencode",
     ) -> None:
@@ -576,7 +581,7 @@ class AcpSessionManager:
 
     async def create_session(
         self,
-        project_id: UUID,
+        project_id: UUID | None = None,
         agent_id: str = "opencode",
         resume_session_id: str | None = None,
     ) -> ManagedAgentSession:
@@ -743,7 +748,7 @@ class AcpSessionManager:
         if session.active_prompt_task is not None and not session.active_prompt_task.done():
             session.active_prompt_task.cancel()
 
-    async def close_session(self, project_id: UUID, session_id: str) -> bool:
+    async def close_session(self, project_id: UUID | None, session_id: str) -> bool:
         session = self.get_session(project_id, session_id)
         if session is None:
             return False

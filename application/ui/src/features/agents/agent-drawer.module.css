@@ -110,6 +110,42 @@
     margin-bottom: 0.35rem;
 }
 
+.pendingPromptBanner {
+    padding: var(--spectrum-global-dimension-size-100);
+    border-radius: var(--spectrum-alias-border-radius-small);
+    border: 1px solid var(--spectrum-global-color-blue-600);
+    background-color: var(--spectrum-global-color-gray-200);
+    font-size: 0.85rem;
+}
+
+.starterPrompts {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spectrum-global-dimension-size-75);
+}
+
+.starterPromptChip {
+    text-align: left;
+    padding: var(--spectrum-global-dimension-size-100) var(--spectrum-global-dimension-size-125);
+    border-radius: var(--spectrum-alias-border-radius-regular);
+    border: 1px solid var(--spectrum-global-color-gray-400);
+    background-color: var(--spectrum-global-color-gray-75);
+    color: inherit;
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.starterPromptChip:hover:not(:disabled) {
+    background-color: var(--spectrum-global-color-gray-200);
+    border-color: var(--spectrum-global-color-blue-600);
+}
+
+.starterPromptChip:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
 .messages {
     flex: 1;
     min-height: 0;

@@ -91,7 +91,7 @@ function asPermissionOptions(value: unknown): PermissionOption[] {
         .filter((item) => item.option_id.length > 0);
 }
 
-export const useAgentSession = (projectId: string) => {
+export const useAgentSession = (projectId?: string) => {
     const queryClient = useQueryClient();
     const [selectedAgentId, setSelectedAgentId] = useState<string>('opencode');
     const [sessionId, setSessionId] = useState<string | null>(null);
@@ -110,22 +110,29 @@ export const useAgentSession = (projectId: string) => {
         ? selectedAgentId
         : (enabledAgents[0]?.id ?? selectedAgentId);
 
-    const activeSessionsQuery = $api.useQuery(
+    const activeAgentAvailable = enabledAgents.some(
+        (agent) => agent.id === effectiveAgentId && agent.status === 'available'
+    );
+
+    const projectActiveSessionsQuery = $api.useQuery(
         'get',
         '/api/projects/{project_id}/agents/sessions',
-        {
-            params: { path: { project_id: projectId } },
-        },
-        {
-            enabled: sessionId === null,
-        }
+        { params: { path: { project_id: projectId ?? '' } } },
+        { enabled: Boolean(projectId) && sessionId === null }
     );
+    const globalActiveSessionsQuery = $api.useQuery(
+        'get',
+        '/api/agents/sessions',
+        {},
+        { enabled: !projectId && sessionId === null }
+    );
+    const activeSessions = projectId ? projectActiveSessionsQuery.data : globalActiveSessionsQuery.data;
 
     useEffect(() => {
         if (autoReattachedRef.current || sessionId !== null) {
             return;
         }
-        const live = (activeSessionsQuery.data ?? []).find((s) => s.status !== 'closed' && s.status !== 'error');
+        const live = (activeSessions ?? []).find((s) => s.status !== 'closed' && s.status !== 'error');
         if (live) {
             autoReattachedRef.current = true;
             setSelectedAgentId(live.agent_id);
@@ -133,38 +140,56 @@ export const useAgentSession = (projectId: string) => {
             setConfigOptions(asConfigOptions(live.config_options));
             setSessionId(live.id);
         }
-    }, [activeSessionsQuery.data, sessionId]);
+    }, [activeSessions, sessionId]);
 
-    const activeAgentAvailable = enabledAgents.some(
-        (agent) => agent.id === effectiveAgentId && agent.status === 'available'
-    );
-    const previousSessionsQuery = $api.useQuery(
+    const projectPreviousSessionsQuery = $api.useQuery(
         'get',
         '/api/projects/{project_id}/agents/previous-sessions',
         {
             params: {
-                path: { project_id: projectId },
+                path: { project_id: projectId ?? '' },
                 query: { agent_id: effectiveAgentId },
             },
         },
-        {
-            enabled: activeAgentAvailable && sessionId === null,
-        }
+        { enabled: Boolean(projectId) && activeAgentAvailable && sessionId === null }
     );
+    const globalPreviousSessionsQuery = $api.useQuery(
+        'get',
+        '/api/agents/previous-sessions',
+        { params: { query: { agent_id: effectiveAgentId } } },
+        { enabled: !projectId && activeAgentAvailable && sessionId === null }
+    );
+    const previousSessions = projectId
+        ? (projectPreviousSessionsQuery.data ?? [])
+        : (globalPreviousSessionsQuery.data ?? []);
+    const isLoadingPreviousSessions = projectId
+        ? projectPreviousSessionsQuery.isPending
+        : globalPreviousSessionsQuery.isPending;
 
-    const createSessionMutation = $api.useMutation('post', '/api/projects/{project_id}/agents/sessions');
-    const closeSessionMutation = $api.useMutation('delete', '/api/projects/{project_id}/agents/sessions/{session_id}');
-    const deletePreviousSessionMutation = $api.useMutation(
+    const createProjectSessionMutation = $api.useMutation('post', '/api/projects/{project_id}/agents/sessions');
+    const createGlobalSessionMutation = $api.useMutation('post', '/api/agents/sessions');
+    const closeProjectSessionMutation = $api.useMutation(
+        'delete',
+        '/api/projects/{project_id}/agents/sessions/{session_id}'
+    );
+    const closeGlobalSessionMutation = $api.useMutation('delete', '/api/agents/sessions/{session_id}');
+    const deleteProjectPreviousMutation = $api.useMutation(
         'delete',
         '/api/projects/{project_id}/agents/previous-sessions/{acp_session_id}'
     );
+    const deleteGlobalPreviousMutation = $api.useMutation('delete', '/api/agents/previous-sessions/{acp_session_id}');
 
     const wsUrl = useMemo(() => {
         if (!sessionId) {
             return null;
         }
-        return fetchClient.PATH('/api/projects/{project_id}/agents/sessions/{session_id}/ws', {
-            params: { path: { project_id: projectId, session_id: sessionId } },
+        if (projectId) {
+            return fetchClient.PATH('/api/projects/{project_id}/agents/sessions/{session_id}/ws', {
+                params: { path: { project_id: projectId, session_id: sessionId } },
+            });
+        }
+        return fetchClient.PATH('/api/agents/sessions/{session_id}/ws', {
+            params: { path: { session_id: sessionId } },
         });
     }, [projectId, sessionId]);
 
@@ -174,7 +199,9 @@ export const useAgentSession = (projectId: string) => {
                 return;
             }
             for (const resource of resources) {
-                if (resource === 'robots') {
+                if (resource === 'projects') {
+                    void queryClient.invalidateQueries({ queryKey: ['get', '/api/projects'] });
+                } else if (projectId && resource === 'robots') {
                     void queryClient.invalidateQueries({
                         queryKey: [
                             'get',
@@ -182,7 +209,7 @@ export const useAgentSession = (projectId: string) => {
                             { params: { path: { project_id: projectId } } },
                         ],
                     });
-                } else if (resource === 'cameras') {
+                } else if (projectId && resource === 'cameras') {
                     void queryClient.invalidateQueries({
                         queryKey: [
                             'get',
@@ -190,7 +217,7 @@ export const useAgentSession = (projectId: string) => {
                             { params: { path: { project_id: projectId } } },
                         ],
                     });
-                } else if (resource === 'environments') {
+                } else if (projectId && resource === 'environments') {
                     void queryClient.invalidateQueries({
                         queryKey: [
                             'get',
@@ -371,18 +398,21 @@ export const useAgentSession = (projectId: string) => {
     });
 
     const startSession = useCallback(
-        async (agentId = selectedAgentId, resumeSessionId?: string) => {
+        async (agentId = effectiveAgentId, resumeSessionId?: string) => {
             setItems([]);
             setIsBusy(false);
             setStartingTarget(resumeSessionId ?? 'new');
             try {
-                const created = await createSessionMutation.mutateAsync({
-                    params: { path: { project_id: projectId } },
-                    body: {
-                        agent_id: agentId,
-                        ...(resumeSessionId ? { resume_session_id: resumeSessionId } : {}),
-                    },
-                });
+                const body = {
+                    agent_id: agentId,
+                    ...(resumeSessionId ? { resume_session_id: resumeSessionId } : {}),
+                };
+                const created = projectId
+                    ? await createProjectSessionMutation.mutateAsync({
+                          params: { path: { project_id: projectId } },
+                          body,
+                      })
+                    : await createGlobalSessionMutation.mutateAsync({ body });
                 setSelectedAgentId(created.agent_id);
                 setAgentName(created.agent_name);
                 setConfigOptions(asConfigOptions(created.config_options));
@@ -391,31 +421,47 @@ export const useAgentSession = (projectId: string) => {
                 setStartingTarget(null);
             }
         },
-        [createSessionMutation, projectId, selectedAgentId]
+        [createGlobalSessionMutation, createProjectSessionMutation, effectiveAgentId, projectId]
     );
 
     const deletePreviousSession = useCallback(
-        async (acpSessionId: string, agentId = selectedAgentId) => {
+        async (acpSessionId: string, agentId = effectiveAgentId) => {
             setDeletingSessionId(acpSessionId);
             try {
-                await deletePreviousSessionMutation.mutateAsync({
-                    params: {
-                        path: { project_id: projectId, acp_session_id: acpSessionId },
-                        query: { agent_id: agentId },
-                    },
-                });
-                void queryClient.invalidateQueries({
-                    queryKey: [
-                        'get',
-                        '/api/projects/{project_id}/agents/previous-sessions',
-                        { params: { path: { project_id: projectId }, query: { agent_id: agentId } } },
-                    ],
-                });
+                if (projectId) {
+                    await deleteProjectPreviousMutation.mutateAsync({
+                        params: {
+                            path: { project_id: projectId, acp_session_id: acpSessionId },
+                            query: { agent_id: agentId },
+                        },
+                    });
+                    void queryClient.invalidateQueries({
+                        queryKey: [
+                            'get',
+                            '/api/projects/{project_id}/agents/previous-sessions',
+                            { params: { path: { project_id: projectId }, query: { agent_id: agentId } } },
+                        ],
+                    });
+                } else {
+                    await deleteGlobalPreviousMutation.mutateAsync({
+                        params: {
+                            path: { acp_session_id: acpSessionId },
+                            query: { agent_id: agentId },
+                        },
+                    });
+                    void queryClient.invalidateQueries({
+                        queryKey: [
+                            'get',
+                            '/api/agents/previous-sessions',
+                            { params: { query: { agent_id: agentId } } },
+                        ],
+                    });
+                }
             } finally {
                 setDeletingSessionId(null);
             }
         },
-        [deletePreviousSessionMutation, projectId, queryClient, selectedAgentId]
+        [deleteGlobalPreviousMutation, deleteProjectPreviousMutation, effectiveAgentId, projectId, queryClient]
     );
 
     const closeSession = useCallback(async () => {
@@ -426,17 +472,30 @@ export const useAgentSession = (projectId: string) => {
         setSessionId(null);
         setConfigOptions([]);
         setIsBusy(false);
-        await closeSessionMutation.mutateAsync({
-            params: { path: { project_id: projectId, session_id: current } },
-        });
-        void queryClient.invalidateQueries({
-            queryKey: [
-                'get',
-                '/api/projects/{project_id}/agents/previous-sessions',
-                { params: { path: { project_id: projectId }, query: { agent_id: selectedAgentId } } },
-            ],
-        });
-    }, [closeSessionMutation, projectId, queryClient, selectedAgentId, sessionId]);
+        if (projectId) {
+            await closeProjectSessionMutation.mutateAsync({
+                params: { path: { project_id: projectId, session_id: current } },
+            });
+            void queryClient.invalidateQueries({
+                queryKey: [
+                    'get',
+                    '/api/projects/{project_id}/agents/previous-sessions',
+                    { params: { path: { project_id: projectId }, query: { agent_id: effectiveAgentId } } },
+                ],
+            });
+        } else {
+            await closeGlobalSessionMutation.mutateAsync({
+                params: { path: { session_id: current } },
+            });
+            void queryClient.invalidateQueries({
+                queryKey: [
+                    'get',
+                    '/api/agents/previous-sessions',
+                    { params: { query: { agent_id: effectiveAgentId } } },
+                ],
+            });
+        }
+    }, [closeGlobalSessionMutation, closeProjectSessionMutation, effectiveAgentId, projectId, queryClient, sessionId]);
 
     const sendPrompt = useCallback(
         (text: string, context: Record<string, string | undefined> = {}) => {
@@ -504,8 +563,8 @@ export const useAgentSession = (projectId: string) => {
         agents: allAgents,
         enabledAgents,
         isLoadingAgents: agentsQuery.isPending,
-        previousSessions: previousSessionsQuery.data ?? [],
-        isLoadingPreviousSessions: previousSessionsQuery.isPending,
+        previousSessions,
+        isLoadingPreviousSessions,
         selectedAgentId: effectiveAgentId,
         setSelectedAgentId,
         sessionId,
@@ -515,7 +574,7 @@ export const useAgentSession = (projectId: string) => {
         isBusy,
         startingTarget,
         deletingSessionId,
-        startError: createSessionMutation.error,
+        startError: projectId ? createProjectSessionMutation.error : createGlobalSessionMutation.error,
         isConnected: readyState === ReadyState.OPEN,
         startSession,
         deletePreviousSession,

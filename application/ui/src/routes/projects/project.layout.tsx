@@ -1,4 +1,4 @@
-import { Suspense, useState } from 'react';
+import { Suspense } from 'react';
 
 import { Button, Flex, Grid, Item, Loading, TabList, Tabs, View } from '@geti-ui/ui';
 import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
@@ -7,6 +7,7 @@ import { Outlet, useLocation } from 'react-router';
 import { AppFooter } from '../../components/app-footer/app-footer';
 import { AppLogo } from '../../components/app-logo/app-logo';
 import { AgentDrawer } from '../../features/agents/agent-drawer';
+import { useAgentDrawer } from '../../features/agents/agent-drawer-context';
 import { ProjectMenu } from '../../features/projects/menu/project-menu.component';
 import { useProject, useProjectId } from '../../features/projects/use-project';
 import { paths } from '../../paths';
@@ -65,7 +66,7 @@ const Header = ({
 export const ProjectLayout = () => {
     const { project_id } = useProjectId();
     const { pathname } = useLocation();
-    const [isAgentOpen, setIsAgentOpen] = useState(false);
+    const { isOpen: isAgentOpen, toggle: toggleAgent, close: closeAgent } = useAgentDrawer();
     const { defaultLayout, onLayoutChanged } = useDefaultLayout({
         id: 'project-agent-drawer',
         storage: localStorage,
@@ -89,11 +90,7 @@ export const ProjectLayout = () => {
                 minHeight={0}
                 height={'100%'}
             >
-                <Header
-                    project_id={project_id}
-                    isAgentOpen={isAgentOpen}
-                    onToggleAgent={() => setIsAgentOpen((open) => !open)}
-                />
+                <Header project_id={project_id} isAgentOpen={isAgentOpen} onToggleAgent={toggleAgent} />
                 <View
                     gridArea={'content'}
                     maxHeight={'100vh'}
@@ -122,7 +119,7 @@ export const ProjectLayout = () => {
                                 maxSize='70%'
                                 className={classes.agentPanel}
                             >
-                                <AgentDrawer projectId={project_id} onClose={() => setIsAgentOpen(false)} />
+                                <AgentDrawer projectId={project_id} onClose={closeAgent} />
                             </Panel>
                         </Group>
                     ) : (

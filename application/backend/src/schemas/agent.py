@@ -33,6 +33,10 @@ class CreateAgentSessionRequest(BaseModel):
         default=None,
         description="Optional ACP session ID to load/resume instead of starting a fresh session.",
     )
+    project_id: UUID | None = Field(
+        default=None,
+        description="Optional project scope when creating a session via the global endpoint.",
+    )
 
 
 class PreviousAgentSessionInfo(BaseModel):
@@ -67,7 +71,7 @@ class AgentSessionInfo(BaseModel):
     """Public metadata for an active ACP agent session."""
 
     id: str = Field(..., description="Studio-assigned session identifier.")
-    project_id: UUID = Field(..., description="Project this session is scoped to.")
+    project_id: UUID | None = Field(default=None, description="Project this session is scoped to, if any.")
     agent_id: str = Field(..., description="Agent registry identifier.")
     agent_name: str = Field(..., description="Display name reported by the agent or registry.")
     acp_session_id: str = Field(..., description="Session ID returned by the ACP agent.")

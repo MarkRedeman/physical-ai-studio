@@ -50,6 +50,7 @@ _DEFAULT_MODEL = "OpenVINO/Qwen3-4B-int4-ov"
 _MAX_TOOL_STEPS = 10
 _MUTATING_TOOLS = frozenset(
     {
+        "create_project",
         "create_robot",
         "create_camera",
         "create_environment",

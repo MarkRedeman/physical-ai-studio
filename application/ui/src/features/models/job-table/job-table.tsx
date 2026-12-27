@@ -28,6 +28,7 @@ import { ElapsedDuration } from '../../../components/elapsed-duration.component'
 import { showIssueError } from '../../../components/notification/issue-toasts';
 import { notify } from '../../../components/notification/notification.component';
 import { Table } from '../../../components/table/table';
+import { useAgentDrawer } from '../../agents/agent-drawer-context';
 import { useDatasetEnvironmentQuery } from '../../datasets/recording-environments/use-dataset-environment';
 import { useRemoteTrainerHealth } from '../../training-targets/use-remote-trainer-health';
 import { useDatasetQuery } from '../api/queries';
@@ -202,6 +203,7 @@ const JobMenu = ({ trainJob, onViewLogs }: { trainJob: SchemaTrainJob; onViewLog
             notify('error', `Failed to delete ${trainJob.payload.model_name}`);
         },
     });
+    const { askAgent } = useAgentDrawer();
     const onAction = (key: Key) => {
         const action = key.toString();
         if (action === 'logs') {
@@ -209,6 +211,12 @@ const JobMenu = ({ trainJob, onViewLogs }: { trainJob: SchemaTrainJob; onViewLog
         }
         if (action === 'issues') {
             trainJob.issues.forEach(showIssueError);
+        }
+        if (action === 'ask-agent') {
+            askAgent(
+                `Help me debug failed training job "${trainJob.id}" (${trainJob.payload.policy}). ` +
+                    'Check recent logs and job details.'
+            );
         }
         if (action === 'delete') {
             deleteJobMutation.mutate({
@@ -228,6 +236,7 @@ const JobMenu = ({ trainJob, onViewLogs }: { trainJob: SchemaTrainJob; onViewLog
             <Menu onAction={onAction} disabledKeys={disabledKeys}>
                 <Item key='logs'>Logs</Item>
                 {trainJob.issues.length > 0 ? <Item key='issues'>Issue details</Item> : null}
+                {trainJob.status === 'failed' ? <Item key='ask-agent'>Ask Agent to debug</Item> : null}
                 <Item key='delete'>Delete</Item>
             </Menu>
         </MenuTrigger>

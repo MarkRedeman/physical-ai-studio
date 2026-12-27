@@ -363,6 +363,61 @@ describe('AgentDrawer', () => {
         expect(screen.getByText(/Agent \(OpenCode\)/i)).toBeInTheDocument();
     });
 
+    it('works outside a project with global endpoints and context-aware starter prompts', async () => {
+        server.use(
+            http.get('/api/agents', () =>
+                HttpResponse.json([
+                    {
+                        id: 'opencode',
+                        name: 'OpenCode',
+                        description: 'OpenCode ACP agent',
+                        command: 'opencode acp',
+                        status: 'available',
+                        status_detail: '/usr/local/bin/opencode',
+                        enabled: true,
+                    },
+                ])
+            ),
+            http.get('/api/agents/sessions', () => HttpResponse.json([])),
+            http.get('/api/agents/previous-sessions', () => HttpResponse.json([])),
+            http.post('/api/agents/sessions', () =>
+                HttpResponse.json(
+                    {
+                        id: 'global-sess-1',
+                        project_id: null,
+                        agent_id: 'opencode',
+                        agent_name: 'OpenCode',
+                        acp_session_id: 'acp-global-1',
+                        cwd: '/tmp/workspace',
+                        status: 'ready',
+                        created_at: '2026-12-27T00:00:00Z',
+                        config_options: [],
+                    },
+                    { status: 201 }
+                )
+            )
+        );
+
+        const user = userEvent.setup();
+        render(<AgentDrawer onClose={() => undefined} />, {
+            route: '/projects',
+            path: '/projects',
+        });
+
+        await user.click(await screen.findByRole('button', { name: /start opencode session/i }));
+
+        const starterChip = await screen.findByRole('button', {
+            name: /help me set up a new project for my robot and cameras/i,
+        });
+        await user.click(starterChip);
+
+        expect(mockSendJsonMessage).toHaveBeenCalledWith({
+            type: 'prompt',
+            text: 'Help me set up a new project for my robot and cameras',
+            context: { page: '/projects' },
+        });
+    });
+
     it('shows a diagnostic message when an enabled agent binary is missing', async () => {
         server.use(
             http.get('/api/agents', () =>

@@ -1,6 +1,7 @@
 import { ActionButton, DialogTrigger, Divider, Flex, Icon, View } from '@geti-ui/ui';
 import { Manifest } from '@geti-ui/ui/icons';
 
+import { useAgentDrawer } from '../../features/agents/agent-drawer-context';
 import { FeedbackButton } from '../../features/feedback/feedback-button';
 import { JobStatus } from '../../features/jobs/footer/job-status';
 import { JobsButton } from '../../features/jobs/footer/jobs-button';
@@ -13,6 +14,7 @@ import { RestartRequiredBanner } from '../../features/system/restart-required-ba
 
 export const AppFooter = ({ gridArea = 'footer' }: { gridArea?: string }) => {
     const { project_id } = useOptionalProjectId();
+    const { isOpen: isAgentOpen, toggle: toggleAgent } = useAgentDrawer();
 
     useJobUpdates(project_id);
     useSimulationUpdates();
@@ -52,9 +54,13 @@ export const AppFooter = ({ gridArea = 'footer' }: { gridArea?: string }) => {
                     <Divider orientation='vertical' size='S' />
                     <JobStatus />
                     <RuntimeSessionStatus />
-                    <View marginStart='auto'>
+                    <Flex marginStart='auto' alignItems='center' gap='size-100'>
+                        <ActionButton isQuiet aria-pressed={isAgentOpen} onPress={toggleAgent}>
+                            Agent
+                        </ActionButton>
+                        <Divider orientation='vertical' size='S' />
                         <FeedbackButton />
-                    </View>
+                    </Flex>
                 </Flex>
                 <RestartRequiredBanner />
             </Flex>

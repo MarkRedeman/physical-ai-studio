@@ -15,6 +15,7 @@ import {
 import { MoreMenu, Play } from '@geti-ui/ui/icons';
 import { useLocation } from 'react-router';
 
+import { useAgentDrawer } from './agent-drawer-context';
 import { AgentIntegrationsPanel } from './agent-integrations-panel';
 import { AgentMarkdown } from './agent-markdown';
 import { AgentToolCard } from './agent-tool-card';
@@ -24,8 +25,37 @@ import { useAgentSession } from './use-agent-session';
 import classes from './agent-drawer.module.css';
 
 interface AgentDrawerProps {
-    projectId: string;
+    projectId?: string;
     onClose: () => void;
+}
+
+function getStarterPrompts(projectId: string | undefined, pathname: string): string[] {
+    if (!projectId) {
+        return [
+            'Help me set up a new project for my robot and cameras',
+            'Diagnose USB and camera connectivity on this machine',
+            'Check my available GPU/NPU/OpenVINO hardware',
+        ];
+    }
+    if (pathname.includes('/datasets')) {
+        return [
+            'Analyze my datasets for stalls, NaNs, or episode anomalies',
+            'Summarize all datasets and tasks in this project',
+            'Diagnose a connectivity problem with my robots or cameras',
+        ];
+    }
+    if (pathname.includes('/models')) {
+        return [
+            "Analyze my latest model's training metrics and suggest improvements",
+            'List available policy families and my local training hardware',
+            'Inspect recent failed jobs and logs in this project',
+        ];
+    }
+    return [
+        'How do I add a robot and camera to this project?',
+        'Diagnose a connectivity problem with my robots or cameras',
+        'Run USB doctor and check for bandwidth or permission issues',
+    ];
 }
 
 const ChatItemView = ({
@@ -90,6 +120,7 @@ const ChatItemView = ({
 
 export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
     const { pathname } = useLocation();
+    const { pendingPrompt, clearPendingPrompt } = useAgentDrawer();
     const [draft, setDraft] = useState('');
     const [isManagingAgents, setIsManagingAgents] = useState(false);
     const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -124,6 +155,15 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
     }, [items]);
+
+    useEffect(() => {
+        if (pendingPrompt && sessionId && isConnected && !isBusy) {
+            sendPrompt(pendingPrompt, { page: pathname });
+            clearPendingPrompt();
+        }
+    }, [clearPendingPrompt, isBusy, isConnected, pathname, pendingPrompt, sendPrompt, sessionId]);
+
+    const starterPrompts = getStarterPrompts(projectId, pathname);
 
     const handleSend = () => {
         if (!draft.trim()) {
@@ -178,9 +218,14 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
                     />
                 ) : !sessionId ? (
                     <Flex direction='column' gap='size-150'>
+                        {pendingPrompt ? (
+                            <div className={classes.pendingPromptBanner}>
+                                <strong>Ready to ask:</strong> {pendingPrompt}
+                            </div>
+                        ) : null}
                         <Text>
-                            Connect your local ACP agent to inspect this project, debug robot or camera connections, and
-                            configure environments.
+                            Connect your local ACP agent to inspect {projectId ? 'this project' : 'your machine'}, debug
+                            robot or camera connections, and configure projects or environments.
                         </Text>
                         {enabledAgents.length > 0 ? (
                             <label className={classes.agentPickerField}>
@@ -296,10 +341,22 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
                         )}
                     </Flex>
                 ) : items.length === 0 ? (
-                    <Text>
-                        Session ready. Try asking: &ldquo;Check my connected cameras and serial ports, and help me set
-                        up a robot environment.&rdquo;
-                    </Text>
+                    <Flex direction='column' gap='size-125'>
+                        <Text>Session ready. Pick a starter prompt or ask anything below:</Text>
+                        <div className={classes.starterPrompts}>
+                            {starterPrompts.map((promptText) => (
+                                <button
+                                    key={promptText}
+                                    type='button'
+                                    className={classes.starterPromptChip}
+                                    disabled={!isConnected || isBusy}
+                                    onClick={() => sendPrompt(promptText, { page: pathname })}
+                                >
+                                    {promptText}
+                                </button>
+                            ))}
+                        </div>
+                    </Flex>
                 ) : (
                     items.map((item) => (
                         <ChatItemView key={item.id} item={item} onRespondPermission={respondPermission} />

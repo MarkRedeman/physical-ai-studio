@@ -6,6 +6,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouterProps, MemoryRouter as Router, RouterProvider } from 'react-router';
 
 import { ZoomProvider } from './components/zoom/zoom';
+import { AgentDrawerProvider } from './features/agents/agent-drawer-context';
 import { RestartStateProvider } from './features/system/restart-state';
 import { queryClient } from './query-client/query-client';
 import { router } from './router';
@@ -46,7 +47,9 @@ export const Providers = () => {
                 <CustomThemeProvider>
                     <ZoomProvider>
                         <RestartStateProvider>
-                            <RouterProvider router={router} />
+                            <AgentDrawerProvider>
+                                <RouterProvider router={router} />
+                            </AgentDrawerProvider>
                         </RestartStateProvider>
                         <ToastContainer />
                     </ZoomProvider>
