@@ -4,10 +4,34 @@ import { useQueryClient } from '@tanstack/react-query';
 import useWebSocket, { ReadyState } from 'react-use-websocket';
 
 import { $api, fetchClient } from '../../api/client';
-import { AgentChatItem, AgentServerEventMessage, PermissionOption } from './types';
+import { AgentChatItem, AgentServerEventMessage, PermissionOption, ToolCallContentItem } from './types';
 
 function asString(value: unknown, fallback = ''): string {
     return typeof value === 'string' ? value : fallback;
+}
+
+function asToolContent(value: unknown): ToolCallContentItem[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    const items: ToolCallContentItem[] = [];
+    for (const entry of value) {
+        if (typeof entry !== 'object' || entry === null) {
+            continue;
+        }
+        const record = entry as Record<string, unknown>;
+        if (record.type === 'diff' && typeof record.path === 'string' && typeof record.new_text === 'string') {
+            items.push({
+                type: 'diff',
+                path: record.path,
+                old_text: typeof record.old_text === 'string' ? record.old_text : null,
+                new_text: record.new_text,
+            });
+        } else if (record.type === 'text' && typeof record.text === 'string') {
+            items.push({ type: 'text', text: record.text });
+        }
+    }
+    return items;
 }
 
 function asPermissionOptions(value: unknown): PermissionOption[] {
@@ -117,6 +141,7 @@ export const useAgentSession = (projectId: string) => {
             if (type === 'tool_call_start') {
                 const toolCallId = asString(data.tool_call_id, `tc-${Date.now()}`);
                 const title = asString(data.title, asString(data.name, 'Tool call'));
+                const content = asToolContent(data.content);
                 setItems((prev) => [
                     ...prev,
                     {
@@ -125,8 +150,11 @@ export const useAgentSession = (projectId: string) => {
                         toolCallId,
                         title,
                         name: typeof data.name === 'string' ? data.name : undefined,
+                        toolKind: typeof data.kind === 'string' ? data.kind : undefined,
                         status: asString(data.status, 'in_progress'),
                         rawInput: data.raw_input,
+                        rawOutput: data.raw_output,
+                        content: content.length > 0 ? content : undefined,
                     },
                 ]);
                 return;
@@ -134,6 +162,7 @@ export const useAgentSession = (projectId: string) => {
 
             if (type === 'tool_call_progress') {
                 const toolCallId = asString(data.tool_call_id);
+                const nextContent = asToolContent(data.content);
                 setItems((prev) =>
                     prev.map((item) => {
                         if (item.kind !== 'tool' || item.toolCallId !== toolCallId) {
@@ -142,8 +171,18 @@ export const useAgentSession = (projectId: string) => {
                         return {
                             ...item,
                             title: asString(data.title, item.title),
+                            name: typeof data.name === 'string' ? data.name : item.name,
+                            toolKind: typeof data.kind === 'string' ? data.kind : item.toolKind,
                             status: asString(data.status, item.status),
-                            rawOutput: data.raw_output !== undefined ? data.raw_output : item.rawOutput,
+                            rawInput:
+                                data.raw_input !== undefined && data.raw_input !== null
+                                    ? data.raw_input
+                                    : item.rawInput,
+                            rawOutput:
+                                data.raw_output !== undefined && data.raw_output !== null
+                                    ? data.raw_output
+                                    : item.rawOutput,
+                            content: nextContent.length > 0 ? nextContent : item.content,
                         };
                     })
                 );

@@ -4,6 +4,7 @@ import { Button, Flex, Heading, Loading, Text } from '@geti-ui/ui';
 import { useLocation } from 'react-router';
 
 import { AgentMarkdown } from './agent-markdown';
+import { AgentToolCard } from './agent-tool-card';
 import { AgentChatItem } from './types';
 import { useAgentSession } from './use-agent-session';
 
@@ -40,14 +41,7 @@ const ChatItemView = ({
     }
 
     if (item.kind === 'tool') {
-        return (
-            <div className={classes.toolCard}>
-                <Flex justifyContent='space-between' alignItems='center' gap='size-100'>
-                    <strong>{item.title}</strong>
-                    <span>{item.status}</span>
-                </Flex>
-            </div>
-        );
+        return <AgentToolCard item={item} />;
     }
 
     if (item.kind === 'permission') {

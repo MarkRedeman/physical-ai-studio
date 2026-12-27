@@ -22,7 +22,9 @@ from acp.schema import (
     AgentMessageChunk,
     AgentThoughtChunk,
     AllowedOutcome,
+    ContentToolCallContent,
     DeniedOutcome,
+    FileEditToolCallContent,
     HttpHeader,
     HttpMcpServer,
     Implementation,
@@ -64,6 +66,27 @@ def _extract_text(content: Any) -> str:
     return ""
 
 
+def _serialize_tool_content(content: list[Any] | None) -> list[dict[str, Any]]:
+    if not content:
+        return []
+    serialized: list[dict[str, Any]] = []
+    for item in content:
+        if isinstance(item, FileEditToolCallContent):
+            serialized.append(
+                {
+                    "type": "diff",
+                    "path": item.path,
+                    "old_text": item.old_text,
+                    "new_text": item.new_text,
+                }
+            )
+        elif isinstance(item, ContentToolCallContent):
+            text = _extract_text(item.content)
+            if text:
+                serialized.append({"type": "text", "text": text})
+    return serialized
+
+
 class _StudioAcpClient:
     """ACP Client callbacks forwarding notifications and permission requests to a ManagedAgentSession."""
 
@@ -97,6 +120,8 @@ class _StudioAcpClient:
                         "kind": update.kind,
                         "status": update.status,
                         "raw_input": update.raw_input,
+                        "raw_output": update.raw_output,
+                        "content": _serialize_tool_content(update.content),
                     },
                 )
             )
@@ -108,8 +133,11 @@ class _StudioAcpClient:
                         "tool_call_id": update.tool_call_id,
                         "title": update.title,
                         "name": update.name,
+                        "kind": update.kind,
                         "status": update.status,
+                        "raw_input": update.raw_input,
                         "raw_output": update.raw_output,
+                        "content": _serialize_tool_content(update.content),
                     },
                 )
             )

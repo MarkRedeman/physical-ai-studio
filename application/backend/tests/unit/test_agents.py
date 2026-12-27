@@ -29,6 +29,7 @@ _MOCK_ACP_AGENT_SCRIPT = textwrap.dedent(
     from acp.schema import (
         AgentCapabilities,
         AgentMessageChunk,
+        FileEditToolCallContent,
         Implementation,
         InitializeResponse,
         McpCapabilities,
@@ -36,6 +37,7 @@ _MOCK_ACP_AGENT_SCRIPT = textwrap.dedent(
         PermissionOption,
         PromptResponse,
         TextContentBlock,
+        ToolCallProgress,
         ToolCallStart,
         ToolCallUpdate,
     )
@@ -81,6 +83,23 @@ _MOCK_ACP_AGENT_SCRIPT = textwrap.dedent(
                 ],
             )
             outcome = getattr(perm.outcome, "option_id", "denied")
+            await self._conn.session_update(
+                session_id=session_id,
+                update=ToolCallProgress(
+                    session_update="tool_call_update",
+                    tool_call_id="tc-1",
+                    status="completed",
+                    raw_output={"ports": ["/dev/ttyACM0"]},
+                    content=[
+                        FileEditToolCallContent(
+                            type="diff",
+                            path="config.yaml",
+                            old_text="port: /dev/ttyUSB0\\n",
+                            new_text="port: /dev/ttyACM0\\n",
+                        )
+                    ],
+                ),
+            )
             await self._conn.session_update(
                 session_id=session_id,
                 update=AgentMessageChunk(
@@ -146,19 +165,32 @@ async def test_acp_session_manager_prompt_and_permission_roundtrip(tmp_path: Pat
 
         received_types: list[str] = []
         message_chunks: list[str] = []
+        tool_progress_events: list[dict] = []
 
         while True:
             event = await asyncio.wait_for(queue.get(), timeout=10.0)
             received_types.append(event.type)
             if event.type == "permission_request":
                 assert session.resolve_permission(event.data["request_id"], "allow") is True
+            elif event.type == "tool_call_progress":
+                tool_progress_events.append(event.data)
             elif event.type == "agent_message_chunk":
                 message_chunks.append(event.data["text"])
             elif event.type == "turn_complete":
                 break
 
         assert "tool_call_start" in received_types
+        assert "tool_call_progress" in received_types
         assert "permission_request" in received_types
+        assert tool_progress_events[0]["raw_output"] == {"ports": ["/dev/ttyACM0"]}
+        assert tool_progress_events[0]["content"] == [
+            {
+                "type": "diff",
+                "path": "config.yaml",
+                "old_text": "port: /dev/ttyUSB0\n",
+                "new_text": "port: /dev/ttyACM0\n",
+            }
+        ]
         assert "".join(message_chunks) == "Echo(allow): check my robots"
     finally:
         await manager.shutdown()

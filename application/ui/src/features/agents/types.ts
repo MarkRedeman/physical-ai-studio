@@ -4,6 +4,33 @@ export interface PermissionOption {
     kind: string;
 }
 
+export interface ToolDiffContent {
+    type: 'diff';
+    path: string;
+    old_text?: string | null;
+    new_text: string;
+}
+
+export interface ToolTextContent {
+    type: 'text';
+    text: string;
+}
+
+export type ToolCallContentItem = ToolDiffContent | ToolTextContent;
+
+export interface ToolChatItem {
+    id: string;
+    kind: 'tool';
+    toolCallId: string;
+    title: string;
+    name?: string;
+    toolKind?: string;
+    status: string;
+    rawInput?: unknown;
+    rawOutput?: unknown;
+    content?: ToolCallContentItem[];
+}
+
 export type AgentChatItem =
     | {
           id: string;
@@ -16,16 +43,7 @@ export type AgentChatItem =
           text: string;
           thought: string;
       }
-    | {
-          id: string;
-          kind: 'tool';
-          toolCallId: string;
-          title: string;
-          name?: string;
-          status: string;
-          rawInput?: unknown;
-          rawOutput?: unknown;
-      }
+    | ToolChatItem
     | {
           id: string;
           kind: 'permission';
