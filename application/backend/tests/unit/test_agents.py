@@ -19,7 +19,7 @@ import pytest
 
 from agents.manager import AcpSessionManager
 from agents.mcp_server import AuthenticatedMcpAsgiApp, StudioMcpContext, create_studio_mcp_server
-from agents.registry import AgentDefinition, AgentRegistry
+from agents.registry import DEFAULT_AGENTS, AgentDefinition, AgentRegistry, LaunchCandidate
 from settings import Settings
 
 _MOCK_ACP_AGENT_SCRIPT = textwrap.dedent(
@@ -180,19 +180,63 @@ _MOCK_ACP_AGENT_SCRIPT = textwrap.dedent(
 )
 
 
-def test_agent_registry_status() -> None:
+def test_agent_registry_status_and_fallback() -> None:
+    default_ids = [d.id for d in DEFAULT_AGENTS]
+    assert default_ids == ["opencode", "claude-code", "pi"]
+
     registry = AgentRegistry(
         definitions=(
-            AgentDefinition(id="present", name="Present", description="ok", binary=sys.executable),
-            AgentDefinition(id="missing", name="Missing", description="nope", binary="__nonexistent_acp_bin__"),
+            AgentDefinition(
+                id="present",
+                name="Present",
+                description="ok",
+                candidates=(LaunchCandidate(binary=sys.executable),),
+            ),
+            AgentDefinition(
+                id="fallback",
+                name="Fallback",
+                description="falls back to second candidate",
+                candidates=(
+                    LaunchCandidate(binary="__nonexistent_primary__"),
+                    LaunchCandidate(binary=sys.executable, args=("-V",)),
+                ),
+            ),
+            AgentDefinition(
+                id="missing",
+                name="Missing",
+                description="nope",
+                candidates=(LaunchCandidate(binary="__nonexistent_acp_bin__"),),
+                install_hint="Install missing agent.",
+            ),
         )
     )
     agents = {a.id: a for a in registry.list_agents(enabled=True)}
     assert agents["present"].status == "available"
+    assert agents["fallback"].status == "available"
+    assert agents["fallback"].command == f"{sys.executable} -V"
     assert agents["missing"].status == "missing_binary"
+    assert agents["missing"].status_detail == "Install missing agent."
 
     disabled = registry.list_agents(enabled=False, disabled_reason="non-loopback")
     assert all(a.status == "disabled" and a.status_detail == "non-loopback" for a in disabled)
+
+
+def test_mcp_server_transport_fallback(tmp_path: Path) -> None:
+    from acp.schema import AgentCapabilities, HttpMcpServer, McpCapabilities, McpServerStdio
+
+    settings = Settings(storage_dir=tmp_path / "storage")
+    manager = AcpSessionManager(settings=settings, mcp_base_url="http://127.0.0.1:7860/api/mcp/")
+
+    http_caps = AgentCapabilities(mcp_capabilities=McpCapabilities(http=True))
+    http_servers = manager._build_mcp_servers(http_caps, "tok-1")
+    assert len(http_servers) == 1
+    assert isinstance(http_servers[0], HttpMcpServer)
+
+    stdio_caps = AgentCapabilities(mcp_capabilities=McpCapabilities(http=False))
+    stdio_servers = manager._build_mcp_servers(stdio_caps, "tok-2")
+    assert len(stdio_servers) == 1
+    assert isinstance(stdio_servers[0], McpServerStdio)
+    assert stdio_servers[0].args == ["-m", "agents.mcp_stdio_bridge", "--url", "http://127.0.0.1:7860/api/mcp/"]
 
 
 @pytest.mark.asyncio
@@ -206,8 +250,7 @@ async def test_acp_session_manager_prompt_and_permission_roundtrip(tmp_path: Pat
                 id="mock",
                 name="Mock Agent",
                 description="Mock ACP agent for tests",
-                binary=sys.executable,
-                args=(str(script_path),),
+                candidates=(LaunchCandidate(binary=sys.executable, args=(str(script_path),)),),
             ),
         )
     )

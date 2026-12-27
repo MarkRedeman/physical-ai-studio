@@ -12,12 +12,9 @@ from schemas.agent import AgentInfo
 
 
 @dataclass(frozen=True, slots=True)
-class AgentDefinition:
-    """Launch specification for an ACP-speaking agent."""
+class LaunchCandidate:
+    """An executable and argument vector that can launch an ACP agent."""
 
-    id: str
-    name: str
-    description: str
     binary: str
     args: tuple[str, ...] = ()
 
@@ -27,13 +24,51 @@ class AgentDefinition:
         return " ".join((self.binary, *self.args))
 
 
+@dataclass(frozen=True, slots=True)
+class AgentDefinition:
+    """Launch specification for an ACP-speaking agent."""
+
+    id: str
+    name: str
+    description: str
+    candidates: tuple[LaunchCandidate, ...]
+    install_hint: str | None = None
+
+    @property
+    def command_display(self) -> str:
+        """Primary command string for display when unavailable."""
+        return self.candidates[0].command_display if self.candidates else ""
+
+
 DEFAULT_AGENTS: tuple[AgentDefinition, ...] = (
     AgentDefinition(
         id="opencode",
         name="OpenCode",
         description="Open-source coding agent running locally via `opencode acp`.",
-        binary="opencode",
-        args=("acp",),
+        candidates=(LaunchCandidate(binary="opencode", args=("acp",)),),
+        install_hint="Install OpenCode so `opencode` is on PATH (https://opencode.ai).",
+    ),
+    AgentDefinition(
+        id="claude-code",
+        name="Claude Code",
+        description="Anthropic Claude Code running via the official ACP adapter (`claude-agent-acp`).",
+        candidates=(
+            LaunchCandidate(binary="claude-agent-acp"),
+            LaunchCandidate(binary="npx", args=("-y", "@agentclientprotocol/claude-agent-acp")),
+        ),
+        install_hint=(
+            "Install `@agentclientprotocol/claude-agent-acp` globally or ensure `npx` is on PATH."
+        ),
+    ),
+    AgentDefinition(
+        id="pi",
+        name="Pi",
+        description="Pi coding agent running via the `pi-acp` ACP adapter.",
+        candidates=(
+            LaunchCandidate(binary="pi-acp"),
+            LaunchCandidate(binary="npx", args=("-y", "pi-acp")),
+        ),
+        install_hint="Install `pi-acp` globally (`npm i -g pi-acp`) or ensure `npx` is on PATH.",
     ),
 )
 
@@ -48,9 +83,13 @@ class AgentRegistry:
         """Return the definition for *agent_id*, or None if unknown."""
         return self._definitions.get(agent_id)
 
-    def resolve_binary(self, definition: AgentDefinition) -> str | None:
-        """Locate the agent executable on PATH."""
-        return shutil.which(definition.binary)
+    def resolve_launch(self, definition: AgentDefinition) -> tuple[str, tuple[str, ...], LaunchCandidate] | None:
+        """Return the first resolvable ``(binary_path, args, candidate)`` on PATH."""
+        for candidate in definition.candidates:
+            resolved = shutil.which(candidate.binary)
+            if resolved is not None:
+                return resolved, candidate.args, candidate
+        return None
 
     def list_agents(self, *, enabled: bool = True, disabled_reason: str | None = None) -> list[AgentInfo]:
         """Return availability metadata for all registered agents."""
@@ -69,7 +108,7 @@ class AgentRegistry:
                 )
                 continue
 
-            resolved = self.resolve_binary(definition)
+            resolved = self.resolve_launch(definition)
             if resolved is None:
                 result.append(
                     AgentInfo(
@@ -78,18 +117,20 @@ class AgentRegistry:
                         description=definition.description,
                         command=definition.command_display,
                         status="missing_binary",
-                        status_detail=f"Executable '{definition.binary}' was not found on PATH.",
+                        status_detail=definition.install_hint
+                        or f"Executable '{definition.command_display}' was not found on PATH.",
                     )
                 )
             else:
+                binary_path, _args, candidate = resolved
                 result.append(
                     AgentInfo(
                         id=definition.id,
                         name=definition.name,
                         description=definition.description,
-                        command=definition.command_display,
+                        command=candidate.command_display,
                         status="available",
-                        status_detail=resolved,
+                        status_detail=binary_path,
                     )
                 )
         return result

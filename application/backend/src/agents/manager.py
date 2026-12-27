@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import secrets
+import sys
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -25,10 +26,12 @@ from acp.schema import (
     ConfigOptionUpdate,
     ContentToolCallContent,
     DeniedOutcome,
+    EnvVariable,
     FileEditToolCallContent,
     HttpHeader,
     HttpMcpServer,
     Implementation,
+    McpServerStdio,
     PermissionOption,
     RequestPermissionResponse,
     TextContentBlock,
@@ -389,6 +392,26 @@ class AcpSessionManager:
             return self._mcp_base_url
         return f"http://127.0.0.1:{self._settings.port}/api/mcp/"
 
+    def _build_mcp_servers(self, agent_caps: Any, mcp_token: str) -> list[Any]:
+        mcp_url = self._resolve_mcp_url()
+        if agent_caps and agent_caps.mcp_capabilities and agent_caps.mcp_capabilities.http:
+            return [
+                HttpMcpServer(
+                    type="http",
+                    name="physicalai-studio",
+                    url=mcp_url,
+                    headers=[HttpHeader(name="Authorization", value=f"Bearer {mcp_token}")],
+                )
+            ]
+        return [
+            McpServerStdio(
+                name="physicalai-studio",
+                command=sys.executable,
+                args=["-m", "agents.mcp_stdio_bridge", "--url", mcp_url],
+                env=[EnvVariable(name="STUDIO_MCP_TOKEN", value=mcp_token)],
+            )
+        ]
+
     async def list_previous_sessions(
         self,
         project_id: UUID,
@@ -411,14 +434,15 @@ class AcpSessionManager:
                     logger.debug("Active session list_sessions failed: {}", exc)
                     return []
 
-        binary_path = self._registry.resolve_binary(definition)
-        if binary_path is None:
+        launch = self._registry.resolve_launch(definition)
+        if launch is None:
             return []
+        binary_path, launch_args, _candidate = launch
 
         async with acp.spawn_agent_process(
             _StudioAcpClient(),  # type: ignore[arg-type]
             binary_path,
-            *definition.args,
+            *launch_args,
             cwd=str(workspace),
         ) as (conn, _proc):
             init_resp = await conn.initialize(
@@ -455,14 +479,17 @@ class AcpSessionManager:
                 await active.conn.delete_session(session_id=acp_session_id)
                 return
 
-        binary_path = self._registry.resolve_binary(definition)
-        if binary_path is None:
-            raise FileNotFoundError(f"Agent executable '{definition.binary}' was not found on PATH.")
+        launch = self._registry.resolve_launch(definition)
+        if launch is None:
+            raise FileNotFoundError(
+                definition.install_hint or f"Agent executable '{definition.command_display}' was not found on PATH."
+            )
+        binary_path, launch_args, _candidate = launch
 
         async with acp.spawn_agent_process(
             _StudioAcpClient(),  # type: ignore[arg-type]
             binary_path,
-            *definition.args,
+            *launch_args,
             cwd=str(workspace),
         ) as (conn, _proc):
             init_resp = await conn.initialize(
@@ -497,9 +524,12 @@ class AcpSessionManager:
         if definition is None:
             raise ValueError(f"Unknown agent '{agent_id}'.")
 
-        binary_path = self._registry.resolve_binary(definition)
-        if binary_path is None:
-            raise FileNotFoundError(f"Agent executable '{definition.binary}' was not found on PATH.")
+        launch = self._registry.resolve_launch(definition)
+        if launch is None:
+            raise FileNotFoundError(
+                definition.install_hint or f"Agent executable '{definition.command_display}' was not found on PATH."
+            )
+        binary_path, launch_args, _candidate = launch
 
         workspace = self._prepare_workspace(project_id)
         session_id = str(uuid4())
@@ -514,7 +544,7 @@ class AcpSessionManager:
                 acp.spawn_agent_process(
                     acp_client,  # type: ignore[arg-type]
                     binary_path,
-                    *definition.args,
+                    *launch_args,
                     cwd=str(workspace),
                 )
             )
@@ -524,22 +554,8 @@ class AcpSessionManager:
                 client_info=Implementation(name="physicalai-studio", version=self._settings.version),
             )
 
-            mcp_servers: list[Any] = []
             agent_caps = init_resp.agent_capabilities
-            if agent_caps and agent_caps.mcp_capabilities and agent_caps.mcp_capabilities.http:
-                mcp_servers.append(
-                    HttpMcpServer(
-                        type="http",
-                        name="physicalai-studio",
-                        url=self._resolve_mcp_url(),
-                        headers=[HttpHeader(name="Authorization", value=f"Bearer {mcp_token}")],
-                    )
-                )
-            else:
-                logger.warning(
-                    "Agent '{}' does not advertise mcp_capabilities.http; starting without Studio MCP tools.",
-                    definition.id,
-                )
+            mcp_servers = self._build_mcp_servers(agent_caps, mcp_token)
 
             agent_name = (
                 init_resp.agent_info.name

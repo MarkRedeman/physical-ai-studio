@@ -97,6 +97,7 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
         isLoadingAgents,
         previousSessions,
         selectedAgentId,
+        setSelectedAgentId,
         sessionId,
         agentName,
         configOptions,
@@ -167,6 +168,32 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
                             Connect your local ACP agent to inspect this project, debug robot or camera connections, and
                             configure environments.
                         </Text>
+                        {agents.length > 0 ? (
+                            <label className={classes.agentPickerField}>
+                                <span className={classes.configLabel}>Agent</span>
+                                <select
+                                    aria-label='Agent'
+                                    className={classes.agentPickerSelect}
+                                    value={activeAgent?.id ?? selectedAgentId}
+                                    disabled={startingTarget !== null}
+                                    onChange={(e) => setSelectedAgentId(e.target.value)}
+                                >
+                                    {agents.map((agent) => {
+                                        const suffix = agent.status === 'disabled' ? 'disabled' : 'unavailable';
+                                        const label =
+                                            agent.status === 'available' ? agent.name : `${agent.name} (${suffix})`;
+                                        return (
+                                            <option key={agent.id} value={agent.id}>
+                                                {label}
+                                            </option>
+                                        );
+                                    })}
+                                </select>
+                                {activeAgent ? (
+                                    <span className={classes.contextTag}>{activeAgent.description}</span>
+                                ) : null}
+                            </label>
+                        ) : null}
                         {activeAgent?.status === 'available' ? (
                             <>
                                 <Button

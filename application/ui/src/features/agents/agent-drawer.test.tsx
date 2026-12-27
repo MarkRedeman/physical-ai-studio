@@ -182,6 +182,72 @@ describe('AgentDrawer', () => {
         expect(await screen.findByLabelText(/agent prompt/i)).toBeInTheDocument();
     });
 
+    it('lets user switch between OpenCode, Claude Code, and Pi and starts the chosen agent', async () => {
+        let lastCreateBody: Record<string, unknown> | null = null;
+
+        server.use(
+            http.get('/api/agents', () =>
+                HttpResponse.json([
+                    {
+                        id: 'opencode',
+                        name: 'OpenCode',
+                        description: 'OpenCode ACP agent',
+                        command: 'opencode acp',
+                        status: 'available',
+                        status_detail: '/usr/local/bin/opencode',
+                    },
+                    {
+                        id: 'claude-code',
+                        name: 'Claude Code',
+                        description: 'Claude Code ACP adapter',
+                        command: 'npx -y @agentclientprotocol/claude-agent-acp',
+                        status: 'available',
+                        status_detail: '/usr/local/bin/npx',
+                    },
+                    {
+                        id: 'pi',
+                        name: 'Pi',
+                        description: 'Pi ACP adapter',
+                        command: 'npx -y pi-acp',
+                        status: 'available',
+                        status_detail: '/usr/local/bin/npx',
+                    },
+                ])
+            ),
+            http.get('/api/projects/{project_id}/agents/previous-sessions', () => HttpResponse.json([])),
+            http.post('/api/projects/{project_id}/agents/sessions', async ({ request }) => {
+                lastCreateBody = (await request.json()) as Record<string, unknown>;
+                return HttpResponse.json(
+                    {
+                        id: 'sess-claude',
+                        project_id: PROJECT_ID,
+                        agent_id: 'claude-code',
+                        agent_name: 'Claude Code',
+                        acp_session_id: 'claude-1',
+                        cwd: '/tmp/workspace',
+                        status: 'ready',
+                        created_at: '2026-12-27T00:00:00Z',
+                        config_options: [],
+                    },
+                    { status: 201 }
+                );
+            })
+        );
+
+        const user = userEvent.setup();
+        render(<AgentDrawer projectId={PROJECT_ID} onClose={() => undefined} />, {
+            route: `/projects/${PROJECT_ID}/robots`,
+            path: '/projects/:project_id/robots',
+        });
+
+        const agentSelect = await screen.findByLabelText('Agent');
+        await user.selectOptions(agentSelect, 'claude-code');
+
+        await user.click(screen.getByRole('button', { name: /start claude code session/i }));
+        expect(lastCreateBody).toEqual({ agent_id: 'claude-code' });
+        expect(await screen.findByLabelText(/agent prompt/i)).toBeInTheDocument();
+    });
+
     it('shows a diagnostic message when the OpenCode binary is missing', async () => {
         server.use(
             http.get('/api/agents', () =>

@@ -48,6 +48,22 @@
     font-size: 0.82rem;
 }
 
+.agentPickerField {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spectrum-global-dimension-size-75);
+}
+
+.agentPickerSelect {
+    width: 100%;
+    padding: 0.4rem 0.55rem;
+    border-radius: var(--spectrum-alias-border-radius-small);
+    border: 1px solid var(--spectrum-global-color-gray-400);
+    background-color: var(--spectrum-global-color-gray-50);
+    color: inherit;
+    font: inherit;
+}
+
 .messages {
     flex: 1;
     min-height: 0;
