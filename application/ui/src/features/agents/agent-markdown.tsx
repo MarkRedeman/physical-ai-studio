@@ -3,6 +3,8 @@ import { ComponentPropsWithoutRef, ReactNode, useState } from 'react';
 import Markdown, { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import { AgentStudioCardBlock } from './agent-studio-card';
+
 import classes from './agent-markdown.module.css';
 
 interface AgentMarkdownProps {
@@ -77,10 +79,16 @@ const markdownComponents: Components = {
     code({ className, children, ...props }: ComponentPropsWithoutRef<'code'>) {
         const match = /language-([\w-]+)/.exec(className ?? '');
         const rawText = extractText(children);
+        const language = match?.[1] ?? '';
+
+        if (language === 'studio-card') {
+            return <AgentStudioCardBlock raw={rawText.trim()} />;
+        }
+
         const isBlock = Boolean(match) || rawText.includes('\n');
 
         if (isBlock) {
-            return <CodeBlock language={match?.[1] ?? ''} code={rawText.replace(/\n$/, '')} />;
+            return <CodeBlock language={language} code={rawText.replace(/\n$/, '')} />;
         }
 
         return (

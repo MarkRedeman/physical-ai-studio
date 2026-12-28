@@ -1,0 +1,147 @@
+.stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spectrum-global-dimension-size-100);
+    margin: 0.5rem 0;
+}
+
+.card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spectrum-global-dimension-size-75);
+    padding: var(--spectrum-global-dimension-size-125);
+    border-radius: var(--spectrum-alias-border-radius-regular);
+    border: 1px solid var(--spectrum-global-color-gray-400);
+    border-left-width: 4px;
+    background-color: var(--spectrum-global-color-gray-75);
+}
+
+.accentProject {
+    border-left-color: var(--spectrum-global-color-indigo-600, #5c6bc0);
+}
+
+.accentRobot {
+    border-left-color: var(--spectrum-global-color-blue-600);
+}
+
+.accentCamera {
+    border-left-color: var(--spectrum-global-color-teal-600, #12805c);
+}
+
+.accentEnvironment {
+    border-left-color: var(--spectrum-global-color-purple-600, #893de7);
+}
+
+.accentDataset {
+    border-left-color: var(--spectrum-global-color-orange-600);
+}
+
+.accentModel {
+    border-left-color: var(--spectrum-global-color-magenta-600, #d83790);
+}
+
+.topRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spectrum-global-dimension-size-100);
+}
+
+.badges {
+    display: flex;
+    align-items: center;
+    gap: var(--spectrum-global-dimension-size-75);
+    flex-wrap: wrap;
+}
+
+.typeBadge {
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 0.1rem 0.45rem;
+    border-radius: var(--spectrum-alias-border-radius-small);
+    background-color: var(--spectrum-global-color-gray-300);
+}
+
+.statusBadge {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.1rem 0.45rem;
+    border-radius: var(--spectrum-alias-border-radius-small);
+    background-color: var(--spectrum-global-color-gray-300);
+}
+
+.statusPositive {
+    background-color: rgba(45, 157, 120, 0.2);
+    color: var(--spectrum-global-color-green-700);
+}
+
+.statusNegative {
+    background-color: rgba(215, 55, 63, 0.2);
+    color: var(--spectrum-global-color-red-700);
+}
+
+.statusNotice {
+    background-color: rgba(230, 134, 25, 0.2);
+    color: var(--spectrum-global-color-orange-700);
+}
+
+.title {
+    font-weight: 600;
+    font-size: 0.94rem;
+    line-height: 1.3;
+}
+
+.subtitle {
+    font-size: 0.8rem;
+    opacity: 0.75;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.metaRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+.metaChip {
+    font-size: 0.76rem;
+    padding: 0.12rem 0.45rem;
+    border-radius: var(--spectrum-alias-border-radius-small);
+    background-color: var(--spectrum-global-color-gray-200);
+}
+
+.actions {
+    display: flex;
+    align-items: center;
+    gap: var(--spectrum-global-dimension-size-75);
+    margin-top: 0.15rem;
+}
+
+.actionLink {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.22rem 0.6rem;
+    border-radius: var(--spectrum-alias-border-radius-small);
+    border: 1px solid var(--spectrum-global-color-gray-400);
+    background-color: var(--spectrum-global-color-gray-100);
+    color: inherit;
+    text-decoration: none;
+    font-size: 0.78rem;
+    font-weight: 500;
+}
+
+.actionLink:hover {
+    border-color: var(--spectrum-global-color-blue-600);
+    color: var(--spectrum-global-color-blue-700);
+}
+
+.placeholder {
+    margin: 0.4rem 0;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--spectrum-alias-border-radius-small);
+    border: 1px dashed var(--spectrum-global-color-gray-400);
+    font-size: 0.8rem;
+    opacity: 0.7;
+}

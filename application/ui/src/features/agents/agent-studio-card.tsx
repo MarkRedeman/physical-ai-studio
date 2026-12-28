@@ -1,0 +1,200 @@
+import { clsx } from 'clsx';
+import { Link } from 'react-router';
+
+import { paths } from '../../paths';
+import { useOptionalProjectId } from '../projects/use-project';
+
+import classes from './agent-studio-card.module.css';
+
+export type StudioEntityType = 'project' | 'robot' | 'camera' | 'environment' | 'dataset' | 'model';
+
+export interface StudioCardData {
+    type: StudioEntityType;
+    id?: string;
+    project_id?: string;
+    name: string;
+    subtitle?: string;
+    status?: string;
+    details?: Record<string, string | number | boolean | null | undefined>;
+}
+
+const VALID_TYPES = new Set<StudioEntityType>(['project', 'robot', 'camera', 'environment', 'dataset', 'model']);
+
+const ACCENT_CLASS: Record<StudioEntityType, string> = {
+    project: classes.accentProject,
+    robot: classes.accentRobot,
+    camera: classes.accentCamera,
+    environment: classes.accentEnvironment,
+    dataset: classes.accentDataset,
+    model: classes.accentModel,
+};
+
+function asOptionalString(value: unknown): string | undefined {
+    return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function normalizeCard(raw: unknown): StudioCardData | null {
+    if (typeof raw !== 'object' || raw === null) {
+        return null;
+    }
+    const rec = raw as Record<string, unknown>;
+    const rawType = typeof rec.type === 'string' ? rec.type.toLowerCase() : '';
+    if (!VALID_TYPES.has(rawType as StudioEntityType)) {
+        return null;
+    }
+    const name = asOptionalString(rec.name) ?? asOptionalString(rec.title);
+    if (!name) {
+        return null;
+    }
+
+    const subtitle =
+        asOptionalString(rec.subtitle) ??
+        asOptionalString(rec.robot_type) ??
+        asOptionalString(rec.driver) ??
+        asOptionalString(rec.policy) ??
+        asOptionalString(rec.task);
+
+    const status = asOptionalString(rec.status) ?? asOptionalString(rec.connection_status);
+
+    const details: Record<string, string | number | boolean | null | undefined> = {};
+    if (typeof rec.details === 'object' && rec.details !== null && !Array.isArray(rec.details)) {
+        for (const [k, v] of Object.entries(rec.details as Record<string, unknown>)) {
+            if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+                details[k] = v;
+            }
+        }
+    }
+    for (const key of ['port', 'hardware_name', 'episodes', 'frames', 'fps', 'loss', 'robots', 'cameras']) {
+        const val = rec[key];
+        if ((typeof val === 'string' || typeof val === 'number') && !(key in details)) {
+            details[key] = val;
+        }
+    }
+
+    return {
+        type: rawType as StudioEntityType,
+        id: asOptionalString(rec.id),
+        project_id: asOptionalString(rec.project_id),
+        name,
+        subtitle,
+        status,
+        details: Object.keys(details).length > 0 ? details : undefined,
+    };
+}
+
+function getCardLinks(card: StudioCardData, activeProjectId?: string): Array<{ label: string; to: string }> {
+    const projectId = card.project_id ?? activeProjectId;
+    if (card.type === 'project' && card.id) {
+        return [{ label: 'Open project', to: paths.project.index({ project_id: card.id }) }];
+    }
+    if (!projectId) {
+        return [];
+    }
+    if (card.type === 'robot' && card.id) {
+        return [
+            { label: 'Open', to: paths.project.robots.show({ project_id: projectId, robot_id: card.id }) },
+            { label: 'Edit', to: paths.project.robots.edit({ project_id: projectId, robot_id: card.id }) },
+        ];
+    }
+    if (card.type === 'camera' && card.id) {
+        return [
+            { label: 'Open', to: paths.project.cameras.show({ project_id: projectId, camera_id: card.id }) },
+            { label: 'Edit', to: paths.project.cameras.edit({ project_id: projectId, camera_id: card.id }) },
+        ];
+    }
+    if (card.type === 'environment' && card.id) {
+        return [
+            { label: 'Open', to: paths.project.environments.show({ project_id: projectId, environment_id: card.id }) },
+        ];
+    }
+    if (card.type === 'dataset' && card.id) {
+        return [{ label: 'Open', to: paths.project.datasets.show({ project_id: projectId, dataset_id: card.id }) }];
+    }
+    if (card.type === 'model') {
+        return [{ label: 'View models', to: paths.project.models.index({ project_id: projectId }) }];
+    }
+    return [];
+}
+
+function getStatusClass(status: string): string {
+    const normalized = status.toLowerCase();
+    if (['online', 'available', 'ready', 'completed'].includes(normalized)) {
+        return classes.statusPositive;
+    }
+    if (['offline', 'failed', 'error', 'unavailable'].includes(normalized)) {
+        return classes.statusNegative;
+    }
+    return classes.statusNotice;
+}
+
+const SingleStudioCard = ({ card, activeProjectId }: { card: StudioCardData; activeProjectId?: string }) => {
+    const links = getCardLinks(card, activeProjectId);
+
+    return (
+        <div className={clsx(classes.card, ACCENT_CLASS[card.type])} data-testid={`studio-card-${card.type}`}>
+            <div className={classes.topRow}>
+                <div className={classes.badges}>
+                    <span className={classes.typeBadge}>{card.type}</span>
+                    {card.status ? (
+                        <span className={clsx(classes.statusBadge, getStatusClass(card.status))}>{card.status}</span>
+                    ) : null}
+                </div>
+            </div>
+
+            <div className={classes.title}>{card.name}</div>
+            {card.subtitle ? <div className={classes.subtitle}>{card.subtitle}</div> : null}
+
+            {card.details ? (
+                <div className={classes.metaRow}>
+                    {Object.entries(card.details).map(([key, value]) =>
+                        value !== null && value !== undefined ? (
+                            <span key={key} className={classes.metaChip}>
+                                {key}: {String(value)}
+                            </span>
+                        ) : null
+                    )}
+                </div>
+            ) : null}
+
+            {links.length > 0 ? (
+                <div className={classes.actions}>
+                    {links.map((link) => (
+                        <Link key={link.label} to={link.to} className={classes.actionLink}>
+                            {link.label}
+                        </Link>
+                    ))}
+                </div>
+            ) : null}
+        </div>
+    );
+};
+
+export const AgentStudioCardBlock = ({ raw }: { raw: string }) => {
+    const { project_id } = useOptionalProjectId();
+
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(raw);
+    } catch {
+        return <div className={classes.placeholder}>Loading card…</div>;
+    }
+
+    const rawItems = Array.isArray(parsed) ? parsed : [parsed];
+    const cards = rawItems.map(normalizeCard).filter((item): item is StudioCardData => item !== null);
+
+    if (cards.length === 0) {
+        return null;
+    }
+
+    return (
+        <div className={classes.stack}>
+            {cards.map((card, idx) => (
+                <SingleStudioCard
+                    key={`${card.type}-${card.id ?? card.name}-${idx}`}
+                    card={card}
+                    activeProjectId={project_id}
+                />
+            ))}
+        </div>
+    );
+};

@@ -731,6 +731,7 @@ def test_context_specific_system_prompts() -> None:
     assert "create_project" in global_prompt
     assert "### Next steps" in global_prompt
     assert "```suggestions" in global_prompt
+    assert "```studio-card" in global_prompt
 
     assert "Active Project" in project_prompt
     assert "diagnose_robot_connection" in project_prompt

@@ -74,4 +74,23 @@ describe('AgentMarkdown', () => {
         expect(partialParsed.body).toBe('Summary text.');
         expect(partialParsed.suggestions).toEqual([]);
     });
+
+    it('renders studio-card fenced blocks as interactive Studio entity cards', () => {
+        const md = [
+            'Found your robot:',
+            '',
+            '```studio-card',
+            '{"type": "robot", "id": "r-1", "name": "SO-101", "robot_type": "SO101_Follower", "status": "online"}',
+            '```',
+        ].join('\n');
+
+        render(<AgentMarkdown content={md} />, {
+            route: '/projects/p-1/robots',
+            path: '/projects/:project_id/robots',
+        });
+
+        expect(screen.getByTestId('studio-card-robot')).toBeInTheDocument();
+        expect(screen.getByText('SO-101')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/projects/p-1/robots/r-1');
+    });
 });
