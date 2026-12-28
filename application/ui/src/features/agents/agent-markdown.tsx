@@ -1,12 +1,99 @@
 import { ComponentPropsWithoutRef, ReactNode, useState } from 'react';
 
 import Markdown, { Components } from 'react-markdown';
-import { Link } from 'react-router';
+import { Link, matchPath } from 'react-router';
 import remarkGfm from 'remark-gfm';
 
+import { paths } from '../../paths';
 import { AgentStudioCardBlock } from './agent-studio-card';
 
 import classes from './agent-markdown.module.css';
+
+const APP_ROUTE_PATTERNS: readonly string[] = [
+    paths.projects.index.pattern,
+    paths.settings.index.pattern,
+    paths.settings.trainingTargets.pattern,
+    paths.settings.hotkeys.pattern,
+    paths.plugins.index.pattern,
+    paths.project.index.pattern,
+    paths.project.robots.index.pattern,
+    paths.project.robots.new.pattern,
+    paths.project.robots.so101Setup.pattern,
+    paths.project.robots.rebotRsSetup.pattern,
+    paths.project.robots.stararmSetup.pattern,
+    paths.project.robots.zeroCalibration.pattern,
+    paths.project.robots.show.pattern,
+    paths.project.robots.edit.pattern,
+    paths.project.cameras.index.pattern,
+    paths.project.cameras.new.pattern,
+    paths.project.cameras.show.pattern,
+    paths.project.cameras.edit.pattern,
+    paths.project.environments.index.pattern,
+    paths.project.environments.new.pattern,
+    paths.project.environments.show.pattern,
+    paths.project.environments.edit.pattern,
+    paths.project.environments.datasets.pattern,
+    paths.project.environments.models.pattern,
+    paths.project.datasets.index.pattern,
+    paths.project.datasets.show.pattern,
+    paths.project.datasets.showEpisode.pattern,
+    paths.project.datasets.record.pattern,
+    paths.project.models.index.pattern,
+    paths.project.models.inference.pattern,
+];
+
+const PLACEHOLDER_SEGMENT_RE = /[<>:{}]/;
+
+export function resolveValidAppRoute(href: string): string | null {
+    const trimmed = href.trim();
+    let candidate = trimmed;
+
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+        try {
+            const parsed = new URL(trimmed);
+            if (typeof window === 'undefined' || parsed.origin !== window.location.origin) {
+                return null;
+            }
+            candidate = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+        } catch {
+            return null;
+        }
+    }
+
+    if (!candidate.startsWith('/') || candidate.startsWith('//')) {
+        return null;
+    }
+
+    const rawPathname = candidate.split(/[?#]/, 1)[0];
+    let decodedPathname = rawPathname;
+    try {
+        decodedPathname = decodeURIComponent(rawPathname);
+    } catch {
+        return null;
+    }
+    if (PLACEHOLDER_SEGMENT_RE.test(decodedPathname)) {
+        return null;
+    }
+
+    const matched = APP_ROUTE_PATTERNS.some((pattern) => matchPath({ path: pattern, end: true }, rawPathname) !== null);
+    return matched ? candidate : null;
+}
+
+function isInternalCandidate(href: string): boolean {
+    const trimmed = href.trim();
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+        return true;
+    }
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+        try {
+            const parsed = new URL(trimmed);
+            return typeof window !== 'undefined' && parsed.origin === window.location.origin;
+        } catch {
+            return false;
+        }
+    }
+    return false;
+}
 
 interface AgentMarkdownProps {
     content: string;
@@ -68,14 +155,27 @@ function extractText(children: ReactNode): string {
 
 const markdownComponents: Components = {
     a({ href, children, ...props }: ComponentPropsWithoutRef<'a'>) {
-        if (href && href.startsWith('/') && !href.startsWith('//')) {
-            return <Link to={href}>{children}</Link>;
+        if (!href) {
+            return <span>{children}</span>;
         }
-        return (
-            <a href={href} target='_blank' rel='noopener noreferrer' {...props}>
-                {children}
-            </a>
-        );
+
+        if (isInternalCandidate(href)) {
+            const validAppRoute = resolveValidAppRoute(href);
+            if (validAppRoute) {
+                return <Link to={validAppRoute}>{children}</Link>;
+            }
+            return <span>{children}</span>;
+        }
+
+        if (href.startsWith('https://') || href.startsWith('http://')) {
+            return (
+                <a href={href} target='_blank' rel='noopener noreferrer' {...props}>
+                    {children}
+                </a>
+            );
+        }
+
+        return <span>{children}</span>;
     },
     pre({ children }: ComponentPropsWithoutRef<'pre'>) {
         return <>{children}</>;

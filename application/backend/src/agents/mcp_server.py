@@ -110,11 +110,22 @@ def _register_diagnostic_tools(
             cameras = await ProjectCameraService(db, robot_registry).get_camera_list(pid)
             environments = await EnvironmentService(db, robot_registry).get_environment_list(pid)
 
+        base = f"/projects/{pid}"
         return {
             "project": project.model_dump(mode="json"),
             "robots": [r.model_dump(mode="json") for r in robots],
             "cameras": [c.model_dump(mode="json") for c in cameras],
             "environments": [e.model_dump(mode="json") for e in environments],
+            "app_links": {
+                "robots": f"{base}/robots",
+                "new_robot": f"{base}/robots/new",
+                "cameras": f"{base}/cameras",
+                "new_camera": f"{base}/cameras/new",
+                "environments": f"{base}/environments",
+                "new_environment": f"{base}/environments/new",
+                "datasets": f"{base}/datasets",
+                "models": f"{base}/models",
+            },
         }
 
     @mcp.tool()
@@ -283,6 +294,10 @@ def _register_robot_diagnostic_tool(
             "held_by_runtime_session": held_by_session,
             "discovered_serial_ports": [p.model_dump(mode="json") for p in manager.robots],
             "issues": issues,
+            "app_links": {
+                "robot": f"/projects/{pid}/robots/{rid}",
+                "edit_robot": f"/projects/{pid}/robots/{rid}/edit",
+            },
         }
 
 
@@ -339,6 +354,10 @@ def _register_camera_diagnostic_tool(
             "discovered_count": len(discovered),
             "active_camera_claims": active_claims,
             "issues": issues,
+            "app_links": {
+                "camera": f"/projects/{pid}/cameras/{cid}",
+                "edit_camera": f"/projects/{pid}/cameras/{cid}/edit",
+            },
         }
 
 

@@ -326,6 +326,10 @@ def _register_system_and_catalog_tools(
             "inference_devices": [d.model_dump(mode="json") for d in inference_devices],
             "training_devices": [d.model_dump(mode="json") for d in training_devices],
             "video_recording_presets": video_presets.model_dump(mode="json"),
+            "app_links": {
+                "settings": "/settings",
+                "training_targets": "/settings/training-targets",
+            },
         }
 
     @mcp.tool()

@@ -94,14 +94,26 @@ describe('AgentMarkdown', () => {
         expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/projects/p-1/robots/r-1');
     });
 
-    it('renders relative in-app paths as React Router links without target=_blank', () => {
+    it('renders valid relative in-app paths as React Router links and strips hallucinated routes', () => {
         render(
-            <AgentMarkdown content='Go to [Add a robot](/projects/p-1/robots/new) or [Docs](https://example.com).' />
+            <AgentMarkdown
+                content={
+                    'Go to [Add a robot](/projects/p-1/robots/new), ' +
+                    '[Fake page](/settings/video-encoding), ' +
+                    '[Template](/projects/<id>/robots), or [Docs](https://docs.openvino.ai).'
+                }
+            />
         );
 
         const internalLink = screen.getByRole('link', { name: 'Add a robot' });
         expect(internalLink).toHaveAttribute('href', '/projects/p-1/robots/new');
         expect(internalLink).not.toHaveAttribute('target');
+
+        // Hallucinated or placeholder routes render as plain text instead of broken links
+        expect(screen.queryByRole('link', { name: 'Fake page' })).not.toBeInTheDocument();
+        expect(screen.getByText('Fake page')).toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: 'Template' })).not.toBeInTheDocument();
+        expect(screen.getByText('Template')).toBeInTheDocument();
 
         const externalLink = screen.getByRole('link', { name: 'Docs' });
         expect(externalLink).toHaveAttribute('target', '_blank');

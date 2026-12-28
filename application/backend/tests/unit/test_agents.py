@@ -465,6 +465,7 @@ async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
         assert "inference_devices" in hw_result
         assert "training_devices" in hw_result
         assert "video_recording_presets" in hw_result
+        assert hw_result["app_links"]["settings"] == "/settings"
 
         # Verify mcp_cli helper works against the same authenticated MCP endpoint
         from agents.mcp_cli import call_mcp_tool, list_mcp_tools
