@@ -1,7 +1,13 @@
+import { useState } from 'react';
+
+import { Loading } from '@geti-ui/ui';
 import { clsx } from 'clsx';
 import { Link } from 'react-router';
 
+import { $api } from '../../api/client';
 import { paths } from '../../paths';
+import { isSimulationCamera, StreamedCamera } from '../cameras/camera-format';
+import { WebsocketCamera } from '../cameras/websocket-camera';
 import { useOptionalProjectId } from '../projects/use-project';
 
 import classes from './agent-studio-card.module.css';
@@ -17,6 +23,10 @@ export interface StudioCardData {
     name: string;
     subtitle?: string;
     status?: string;
+    driver?: string;
+    hardware_name?: string | null;
+    fingerprint?: Record<string, unknown> | null;
+    payload?: Record<string, unknown>;
     details?: Record<string, string | number | boolean | null | undefined>;
 }
 
@@ -73,6 +83,15 @@ function normalizeCard(raw: unknown): StudioCardData | null {
         }
     }
 
+    const fingerprint =
+        typeof rec.fingerprint === 'object' && rec.fingerprint !== null && !Array.isArray(rec.fingerprint)
+            ? (rec.fingerprint as Record<string, unknown>)
+            : null;
+    const payload =
+        typeof rec.payload === 'object' && rec.payload !== null && !Array.isArray(rec.payload)
+            ? (rec.payload as Record<string, unknown>)
+            : undefined;
+
     return {
         type: rawType as StudioEntityType,
         id: asOptionalString(rec.id),
@@ -82,6 +101,10 @@ function normalizeCard(raw: unknown): StudioCardData | null {
         name,
         subtitle,
         status,
+        driver: asOptionalString(rec.driver),
+        hardware_name: asOptionalString(rec.hardware_name) ?? null,
+        fingerprint,
+        payload,
         details: Object.keys(details).length > 0 ? details : undefined,
     };
 }
@@ -145,8 +168,59 @@ function getStatusClass(status: string): string {
     return classes.statusNotice;
 }
 
+function buildInlineStreamedCamera(card: StudioCardData): StreamedCamera | null {
+    if (!card.driver || card.driver === 'simulation' || !card.fingerprint) {
+        return null;
+    }
+    const basePayload = card.payload ?? {};
+    const width = typeof basePayload.width === 'number' ? basePayload.width : 640;
+    const height = typeof basePayload.height === 'number' ? basePayload.height : 480;
+    const fps = typeof basePayload.fps === 'number' ? basePayload.fps : 30;
+    return {
+        id: card.id ?? 'preview',
+        name: card.name,
+        driver: card.driver,
+        hardware_name: card.hardware_name ?? card.name,
+        fingerprint: card.fingerprint,
+        payload: { ...basePayload, width, height, fps },
+    } as StreamedCamera;
+}
+
+const ConfiguredCameraPreview = ({ projectId, cameraId }: { projectId: string; cameraId: string }) => {
+    const { data, isPending, isError } = $api.useQuery('get', '/api/projects/{project_id}/cameras/{camera_id}', {
+        params: { path: { project_id: projectId, camera_id: cameraId } },
+    });
+
+    if (isPending) {
+        return (
+            <div className={classes.previewFrame}>
+                <Loading mode='inline' />
+            </div>
+        );
+    }
+    if (isError || !data) {
+        return <div className={classes.previewFallback}>Could not load camera configuration.</div>;
+    }
+    if (isSimulationCamera(data)) {
+        return (
+            <div className={classes.previewFallback}>Simulation cameras stream while the simulation is running.</div>
+        );
+    }
+    return (
+        <div className={classes.previewFrame}>
+            <WebsocketCamera camera={data} />
+        </div>
+    );
+};
+
 const SingleStudioCard = ({ card, activeProjectId }: { card: StudioCardData; activeProjectId?: string }) => {
+    const [showPreview, setShowPreview] = useState(false);
     const links = getCardLinks(card, activeProjectId);
+    const projectId = card.project_id ?? activeProjectId;
+    const inlineCamera = card.type === 'camera' ? buildInlineStreamedCamera(card) : null;
+    const canPreviewConfigured =
+        card.type === 'camera' && Boolean(projectId && card.id) && card.driver !== 'simulation';
+    const canPreview = canPreviewConfigured || inlineCamera !== null;
 
     return (
         <div className={clsx(classes.card, ACCENT_CLASS[card.type])} data-testid={`studio-card-${card.type}`}>
@@ -174,13 +248,32 @@ const SingleStudioCard = ({ card, activeProjectId }: { card: StudioCardData; act
                 </div>
             ) : null}
 
-            {links.length > 0 ? (
+            {showPreview && canPreview ? (
+                canPreviewConfigured && projectId && card.id ? (
+                    <ConfiguredCameraPreview projectId={projectId} cameraId={card.id} />
+                ) : inlineCamera ? (
+                    <div className={classes.previewFrame}>
+                        <WebsocketCamera camera={inlineCamera} />
+                    </div>
+                ) : null
+            ) : null}
+
+            {links.length > 0 || canPreview ? (
                 <div className={classes.actions}>
                     {links.map((link) => (
                         <Link key={link.label} to={link.to} className={classes.actionLink}>
                             {link.label}
                         </Link>
                     ))}
+                    {canPreview ? (
+                        <button
+                            type='button'
+                            className={classes.actionButton}
+                            onClick={() => setShowPreview((prev) => !prev)}
+                        >
+                            {showPreview ? 'Stop preview' : 'Preview'}
+                        </button>
+                    ) : null}
                 </div>
             ) : null}
         </div>

@@ -1,7 +1,18 @@
+import { rs } from '@rstest/core';
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { HttpResponse } from 'msw';
 
+import { http } from '../../api/utils';
+import { server } from '../../msw-node-setup';
 import { render } from '../../test-utils/render';
 import { AgentStudioCardBlock } from './agent-studio-card';
+
+rs.mock('../cameras/websocket-camera', () => ({
+    WebsocketCamera: ({ camera }: { camera: { name: string } }) => (
+        <div data-testid='mock-live-camera'>Live stream: {camera.name}</div>
+    ),
+}));
 
 const PROJECT_ID = 'proj-42';
 
@@ -109,5 +120,57 @@ describe('AgentStudioCardBlock', () => {
         render(<AgentStudioCardBlock raw='{"type": "robot", "name": "SO-' />);
 
         expect(screen.getByText('Loading card…')).toBeInTheDocument();
+    });
+
+    it('toggles a live camera preview for both configured and discovered camera cards', async () => {
+        server.use(
+            http.get('/api/projects/{project_id}/cameras/{camera_id}', () =>
+                HttpResponse.json({
+                    id: 'cam-1',
+                    name: 'Overview Camera',
+                    driver: 'usb_camera',
+                    hardware_name: 'Innomaker U20CAM',
+                    fingerprint: { index: 32, bus: 'usb-2.1.1' },
+                    payload: { width: 640, height: 480, fps: 30 },
+                })
+            )
+        );
+
+        const user = userEvent.setup();
+        render(
+            <AgentStudioCardBlock
+                raw={JSON.stringify([
+                    {
+                        type: 'camera',
+                        id: 'cam-1',
+                        project_id: PROJECT_ID,
+                        name: 'Overview Camera',
+                        driver: 'usb_camera',
+                    },
+                    {
+                        type: 'camera',
+                        name: 'Discovered Cam',
+                        driver: 'usb_camera',
+                        fingerprint: { index: 34, bus: 'usb-2.1.4' },
+                    },
+                ])}
+            />,
+            {
+                route: `/projects/${PROJECT_ID}/cameras`,
+                path: '/projects/:project_id/cameras',
+            }
+        );
+
+        const previewButtons = screen.getAllByRole('button', { name: 'Preview' });
+        expect(previewButtons).toHaveLength(2);
+
+        await user.click(previewButtons[0]);
+        expect(await screen.findByText('Live stream: Overview Camera')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Stop preview' }));
+        expect(screen.queryByText('Live stream: Overview Camera')).not.toBeInTheDocument();
+
+        await user.click(screen.getAllByRole('button', { name: 'Preview' })[1]);
+        expect(await screen.findByText('Live stream: Discovered Cam')).toBeInTheDocument();
     });
 });
