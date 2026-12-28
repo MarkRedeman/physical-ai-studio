@@ -47,6 +47,7 @@ from loguru import logger
 
 from agents.mcp_server import StudioMcpContext
 from agents.prompts import build_studio_system_prompt, build_workspace_agents_md
+from agents.recorder import AgentSessionRecorder
 from agents.registry import AgentDefinition, AgentRegistry
 from schemas.agent import (
     AgentConfigOption,
@@ -268,6 +269,7 @@ class ManagedAgentSession:
     status: AgentSessionStatus = "ready"
     config_options: list[AgentConfigOption] = field(default_factory=list)
     history: list[AgentServerEvent] = field(default_factory=list)
+    recorder: AgentSessionRecorder | None = None
     subscribers: set[asyncio.Queue[AgentServerEvent]] = field(default_factory=set)
     pending_permissions: dict[str, asyncio.Future[RequestPermissionResponse]] = field(default_factory=dict)
     active_prompt_task: asyncio.Task[None] | None = None
@@ -306,6 +308,8 @@ class ManagedAgentSession:
     def publish(self, event: AgentServerEvent, *, record: bool = True) -> None:
         if record and event.type in self._HISTORY_EVENT_TYPES:
             self.history.append(event)
+        if self.recorder is not None:
+            self.recorder.record_event(event.type, event.data)
         for queue in list(self.subscribers):
             queue.put_nowait(event)
 
@@ -313,6 +317,11 @@ class ManagedAgentSession:
         future = self.pending_permissions.get(request_id)
         if future is None or future.done():
             return False
+        if self.recorder is not None:
+            self.recorder.record_event(
+                "permission_response",
+                {"request_id": request_id, "option_id": option_id},
+            )
         if option_id is None:
             future.set_result(RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled")))
         else:
@@ -380,6 +389,12 @@ class AcpSessionManager:
         session.project_id = project_id
         if session.mcp_token in self._tokens:
             self._tokens[session.mcp_token] = StudioMcpContext(project_id=project_id, session_id=session.id)
+        if session.recorder is not None:
+            session.recorder.record_event(
+                "set_context",
+                {"project_id": str(project_id) if project_id is not None else None},
+            )
+            session.recorder.write_meta(session.to_info().model_dump(mode="json"))
 
     def resolve_mcp_token(self, token: str) -> StudioMcpContext | None:
         return self._tokens.get(token)
@@ -619,6 +634,7 @@ class AcpSessionManager:
                 else definition.name
             )
 
+            recorder = AgentSessionRecorder(self._settings.storage_dir, session_id)
             placeholder = ManagedAgentSession(
                 id=session_id,
                 project_id=project_id,
@@ -629,6 +645,7 @@ class AcpSessionManager:
                 mcp_token=mcp_token,
                 conn=conn,
                 exit_stack=exit_stack,
+                recorder=recorder,
             )
             # Attach before load_session so replayed session/update events are captured in history.
             acp_client.session = placeholder
@@ -664,6 +681,7 @@ class AcpSessionManager:
                 placeholder.config_options = _normalize_config_options(getattr(new_sess_resp, "config_options", None))
 
             self._sessions[session_id] = placeholder
+            recorder.write_meta(placeholder.to_info().model_dump(mode="json"))
             logger.info(
                 "Started ACP session {} ({}, acp_session_id={}) for project {} in {}",
                 session_id,
@@ -686,6 +704,8 @@ class AcpSessionManager:
 
         shown_text = display_text if display_text is not None else text
         session.history.append(AgentServerEvent(type="user_message_chunk", data={"text": shown_text}))
+        if session.recorder is not None:
+            session.recorder.record_event("user_prompt", {"text": shown_text, "full_text": text})
 
         async def _run_turn() -> None:
             session.status = "busy"
@@ -761,6 +781,11 @@ class AcpSessionManager:
         self._sessions.pop(session.id, None)
         self._tokens.pop(session.mcp_token, None)
         session.status = "closed"
+        if session.recorder is not None:
+            session.recorder.record_event("session_closed", {})
+            session.recorder.write_meta(
+                {**session.to_info().model_dump(mode="json"), "closed_at": datetime.now(UTC).isoformat()}
+            )
         session.cancel_pending_permissions()
         if session.active_prompt_task is not None and not session.active_prompt_task.done():
             session.active_prompt_task.cancel()

@@ -347,6 +347,25 @@ async def test_acp_session_manager_prompt_and_permission_roundtrip(tmp_path: Pat
     assert manager.resolve_mcp_token(session.mcp_token) is None
     assert manager.list_sessions(project_id) == []
 
+    # Verify per-session shareable trace files were persisted under <STORAGE_DIR>/agents/<session_id>/
+    import json
+
+    session_log_dir = settings.storage_dir / "agents" / session.id
+    meta_file = session_log_dir / "meta.json"
+    events_file = session_log_dir / "events.jsonl"
+    assert meta_file.is_file()
+    assert events_file.is_file()
+    meta_data = json.loads(meta_file.read_text(encoding="utf-8"))
+    assert meta_data["id"] == session.id
+    assert meta_data["status"] == "closed"
+    assert "closed_at" in meta_data
+    raw_events = events_file.read_text(encoding="utf-8")
+    assert session.mcp_token not in raw_events
+    event_types = [json.loads(line)["type"] for line in raw_events.splitlines() if line.strip()]
+    assert {"user_prompt", "tool_call_start", "permission_request", "permission_response", "turn_complete"}.issubset(
+        set(event_types)
+    )
+
 
 @pytest.mark.asyncio
 async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
