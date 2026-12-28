@@ -690,9 +690,12 @@ class AcpSessionManager:
                 session.status = "ready"
                 session.publish(AgentServerEvent(type="turn_complete", data={"stop_reason": "cancelled"}))
             except Exception as exc:
-                logger.exception("ACP prompt turn failed for session {}", session.id)
+                detail = str(exc)
+                if isinstance(exc, acp.RequestError) and exc.data:
+                    detail = f"{exc}: {exc.data}"
+                logger.exception("ACP prompt turn failed for session {}: {}", session.id, detail)
                 session.status = "ready"
-                session.publish(AgentServerEvent(type="error", data={"message": str(exc)}))
+                session.publish(AgentServerEvent(type="error", data={"message": detail}))
 
         session.active_prompt_task = asyncio.create_task(_run_turn())
 

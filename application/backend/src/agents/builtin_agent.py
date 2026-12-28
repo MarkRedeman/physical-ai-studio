@@ -495,6 +495,29 @@ class BuiltinStudioAgent:
                     ),
                 )
 
+    @staticmethod
+    def _accumulate_tool_call_deltas(
+        tool_calls_by_index: dict[int, dict[str, Any]],
+        deltas: list[dict[str, Any]],
+    ) -> None:
+        for tc_delta in deltas:
+            idx = int(tc_delta.get("index", 0))
+            acc = tool_calls_by_index.setdefault(
+                idx,
+                {
+                    "id": f"call_{idx}_{uuid4().hex[:6]}",
+                    "type": "function",
+                    "function": {"name": "", "arguments": ""},
+                },
+            )
+            if tc_delta.get("id"):
+                acc["id"] = str(tc_delta["id"])
+            fn_delta = tc_delta.get("function") or {}
+            if fn_delta.get("name"):
+                acc["function"]["name"] += str(fn_delta["name"])
+            if fn_delta.get("arguments"):
+                acc["function"]["arguments"] += str(fn_delta["arguments"])
+
     async def _consume_sse_stream(
         self,
         resp: httpx.Response,
@@ -512,7 +535,12 @@ class BuiltinStudioAgent:
             chunk_str = line[5:].strip()
             if not chunk_str or chunk_str == "[DONE]":
                 continue
-            choices = json.loads(chunk_str).get("choices") or []
+            try:
+                parsed_chunk = json.loads(chunk_str)
+            except json.JSONDecodeError:
+                logger.debug("Skipping non-JSON SSE chunk: {}", chunk_str[:200])
+                continue
+            choices = parsed_chunk.get("choices") or []
             if not choices:
                 continue
             delta = choices[0].get("delta") or {}
@@ -525,23 +553,7 @@ class BuiltinStudioAgent:
             if isinstance(token, str) and token:
                 await self._emit_parsed_events(session_id, parser.feed(token), content_parts)
 
-            for tc_delta in delta.get("tool_calls") or []:
-                idx = int(tc_delta.get("index", 0))
-                acc = tool_calls_by_index.setdefault(
-                    idx,
-                    {
-                        "id": f"call_{idx}_{uuid4().hex[:6]}",
-                        "type": "function",
-                        "function": {"name": "", "arguments": ""},
-                    },
-                )
-                if tc_delta.get("id"):
-                    acc["id"] = str(tc_delta["id"])
-                fn_delta = tc_delta.get("function") or {}
-                if fn_delta.get("name"):
-                    acc["function"]["name"] += str(fn_delta["name"])
-                if fn_delta.get("arguments"):
-                    acc["function"]["arguments"] += str(fn_delta["arguments"])
+            self._accumulate_tool_call_deltas(tool_calls_by_index, delta.get("tool_calls") or [])
 
         await self._emit_parsed_events(session_id, parser.flush(), content_parts)
 
@@ -576,7 +588,11 @@ class BuiltinStudioAgent:
                 json=payload,
             ) as resp,
         ):
-            resp.raise_for_status()
+            if resp.status_code >= 400:
+                err_body = (await resp.aread()).decode("utf-8", errors="replace").strip()
+                raise RuntimeError(
+                    f"LLM endpoint {self._base_url}/chat/completions returned HTTP {resp.status_code}: {err_body[:600]}"
+                )
             if "text/event-stream" in resp.headers.get("content-type", "").lower():
                 return await self._consume_sse_stream(resp, session.session_id)
 
@@ -695,7 +711,21 @@ class BuiltinStudioAgent:
             if session_id in self._cancelled:
                 return PromptResponse(stop_reason="cancelled")
 
-            content, tool_calls = await self._stream_chat_completion(session, openai_tools)
+            try:
+                content, tool_calls = await self._stream_chat_completion(session, openai_tools)
+            except httpx.ConnectError as exc:
+                raise acp.RequestError(
+                    -32603,
+                    f"Could not connect to LLM endpoint {self._base_url}: {exc}",
+                ) from exc
+            except httpx.TimeoutException as exc:
+                raise acp.RequestError(
+                    -32603,
+                    f"Timed out waiting for LLM endpoint {self._base_url}: {exc}",
+                ) from exc
+            except Exception as exc:
+                logger.exception("Studio Assistant chat completion failed")
+                raise acp.RequestError(-32603, str(exc)) from exc
 
             assistant_entry: dict[str, Any] = {"role": "assistant", "content": content}
             if tool_calls:
