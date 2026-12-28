@@ -34,9 +34,14 @@ Diagnose USB connections with physicalai doctor
 Create a new robot for /dev/ttyACM0
 ```
 
-## Safety Boundaries
+## Safety & Calibration Boundaries
 - Always inspect existing state and hardware before creating or modifying entities.
-- Never attempt to actuate physical robot hardware directly; direct the user to Studio's calibration or teleop UI."""
+- Never attempt to actuate physical robot hardware directly; direct the user to Studio's calibration or teleop UI.
+- **SO-101 & calibrated robots**: Before calling `create_robot` for an `SO101_Leader` or `SO101_Follower`, always
+  call `find_robot_calibrations(serial_number=...)` to check if a calibration already exists in another Studio
+  project or LeRobot's local cache. Always match calibration by `serial_number` (never by `/dev/ttyACM*` port,
+  which can swap on replug). If no saved calibration is found, ask the user whether to run Studio's SO-101 Setup
+  Wizard (`get_app_links` -> `so101_setup`) rather than creating an uncalibrated arm."""
 
 _GLOBAL_CONTEXT_SECTION = """## Current Context: No Project Selected
 The user has opened the Agent panel outside of any project (e.g., on the Projects, Settings, or Plugins page).
@@ -49,8 +54,9 @@ The user has opened the Agent panel outside of any project (e.g., on the Project
 _PROJECT_CONTEXT_SECTION = """## Current Context: Active Project
 The user is working inside an active Physical AI Studio project. Project-scoped MCP tools target it automatically.
 - **Inspect & diagnose**: `get_project_overview`, `list_robot_catalog`, `list_camera_catalog`, `discover_cameras`,
-  `discover_serial_ports`, `diagnose_robot_connection`, `diagnose_camera_connection`, `diagnose_usb_connections`,
-  `collect_usb_inventory`, `get_system_hardware`, `get_live_sessions`, `list_log_sources`, `get_recent_logs`.
+  `discover_serial_ports`, `find_robot_calibrations`, `diagnose_robot_connection`, `diagnose_camera_connection`,
+  `diagnose_usb_connections`, `collect_usb_inventory`, `get_system_hardware`, `get_live_sessions`,
+  `list_log_sources`, `get_recent_logs`.
 - **Configure & fix**: `create_robot`, `update_robot`, `create_camera`, `update_camera`,
   `create_environment`, `update_environment`.
 - **Direct API & OpenAPI**: `get_openapi_spec`, `call_studio_api` (inspect schemas before calling).

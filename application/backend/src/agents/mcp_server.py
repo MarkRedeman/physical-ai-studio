@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections import deque
 from collections.abc import Callable
@@ -445,6 +446,106 @@ def _register_camera_diagnostic_tool(
         }
 
 
+def _scan_lerobot_calibration_cache(
+    cache_root: Path,
+    *,
+    robot_type: str | None = None,
+) -> list[dict[str, Any]]:
+    """Read calibration JSON files from LeRobot's local cache directory if present."""
+    if not cache_root.is_dir():
+        return []
+    matches: list[dict[str, Any]] = []
+    for json_path in sorted(cache_root.rglob("*.json"))[:50]:
+        try:
+            data = json.loads(json_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            logger.debug("Skipping unreadable calibration file {}: {}", json_path, exc)
+            continue
+        if not isinstance(data, dict) or not data:
+            continue
+        # LeRobot SO-101 calibration files map joint names -> {id, drive_mode, homing_offset, range_min, range_max}.
+        first_val = next(iter(data.values()))
+        if not isinstance(first_val, dict) or "homing_offset" not in first_val:
+            continue
+        inferred_type = json_path.parent.name
+        if robot_type and robot_type.lower() not in inferred_type.lower():
+            continue
+        matches.append(
+            {
+                "source": "lerobot_cache",
+                "file_path": str(json_path),
+                "robot_name": json_path.stem,
+                "robot_type": inferred_type,
+                "serial_number": None,
+                "calibration": data,
+            }
+        )
+    return matches
+
+
+def _register_calibration_lookup_tool(mcp: MCPServer) -> None:
+    @mcp.tool()
+    async def find_robot_calibrations(
+        serial_number: str | None = None,
+        robot_type: str | None = None,
+    ) -> dict[str, Any]:
+        """Search existing Studio projects and LeRobot's local cache for saved robot calibrations (e.g. SO-101).
+
+        Always match SO-101 calibrations by `serial_number` (not by `/dev/ttyACM*` port) because USB port numbers
+        can swap across reboots or replugs.
+        """
+        robot_registry = get_robot_catalog_registry()
+        studio_matches: list[dict[str, Any]] = []
+        async with get_async_db_session_ctx() as db:
+            projects = await ProjectService(db).get_project_list()
+            robot_service = RobotService(db, robot_registry)
+            for project in projects:
+                robots = await robot_service.get_robot_list(project.id)
+                for robot in robots:
+                    if isinstance(robot, UnavailableRobot):
+                        continue
+                    if robot_type and robot.type.lower() != robot_type.lower():
+                        continue
+                    payload = robot.payload.model_dump(mode="json") if hasattr(robot.payload, "model_dump") else {}
+                    calibration = payload.get("calibration")
+                    if not calibration:
+                        continue
+                    robot_serial = payload.get("serial_number")
+                    if serial_number and robot_serial != serial_number:
+                        continue
+                    studio_matches.append(
+                        {
+                            "source": "studio_project",
+                            "project_id": str(project.id),
+                            "project_name": project.name,
+                            "robot_id": str(robot.id),
+                            "robot_name": robot.name,
+                            "robot_type": robot.type,
+                            "serial_number": robot_serial,
+                            "connection_string": payload.get("connection_string"),
+                            "calibration": calibration,
+                        }
+                    )
+
+        lerobot_cache_dir = Path.home() / ".cache" / "huggingface" / "lerobot" / "calibration"
+        cache_matches = (
+            _scan_lerobot_calibration_cache(lerobot_cache_dir, robot_type=robot_type)
+            if serial_number is None
+            else []
+        )
+
+        ctx = _current_ctx.get()
+        setup_wizard = f"/projects/{ctx.project_id}/robots/new/so101-setup" if ctx and ctx.project_id else None
+        return {
+            "matches": [*studio_matches, *cache_matches],
+            "note": (
+                "Match SO-101 calibrations by serial_number, not /dev/ttyACM* port. "
+                "If no calibration exists, direct the user to the SO-101 Setup Wizard."
+            ),
+            "app_links": {"so101_setup": setup_wizard} if setup_wizard else {},
+        }
+
+
 def _register_usb_doctor_tool(mcp: MCPServer) -> None:
     @mcp.tool()
     async def diagnose_usb_connections(selector: str | None = None, tree: bool = False) -> dict[str, Any]:
@@ -772,6 +873,7 @@ def create_studio_mcp_server(
     _register_log_tools(mcp, settings=resolved_settings)
     _register_robot_diagnostic_tool(mcp, runtime_session_registry=runtime_session_registry)
     _register_camera_diagnostic_tool(mcp, camera_claim_registry=camera_claim_registry)
+    _register_calibration_lookup_tool(mcp)
     _register_usb_doctor_tool(mcp)
     _register_setup_tools(mcp, on_invalidate=on_invalidate)
     _register_update_tools(mcp, on_invalidate=on_invalidate)

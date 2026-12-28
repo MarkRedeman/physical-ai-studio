@@ -412,6 +412,7 @@ async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
             "list_camera_catalog",
             "discover_cameras",
             "discover_serial_ports",
+            "find_robot_calibrations",
             "diagnose_robot_connection",
             "diagnose_camera_connection",
             "diagnose_usb_connections",
@@ -803,6 +804,8 @@ def test_context_specific_system_prompts() -> None:
 
     assert "Active Project" in project_prompt
     assert "diagnose_robot_connection" in project_prompt
+    assert "find_robot_calibrations" in project_prompt
+    assert "serial_number" in project_prompt
     assert "### Next steps" in project_prompt
 
     assert build_workspace_agents_md(has_project=False).startswith("# Physical AI Studio Workspace")
@@ -839,3 +842,20 @@ def test_filter_openapi_spec() -> None:
     assert list(filtered["paths"].keys()) == ["/api/projects/{project_id}/environments"]
     assert "Environment" in filtered["schemas"]
     assert "Unrelated" not in filtered["schemas"]
+
+
+def test_scan_lerobot_calibration_cache(tmp_path: Path) -> None:
+    import json
+
+    from agents.mcp_server import _scan_lerobot_calibration_cache
+
+    so101_dir = tmp_path / "robots" / "so101_follower"
+    so101_dir.mkdir(parents=True)
+    cal = {"shoulder_pan": {"id": 1, "drive_mode": 0, "homing_offset": 135, "range_min": 732, "range_max": 3454}}
+    (so101_dir / "my_follower.json").write_text(json.dumps(cal), encoding="utf-8")
+
+    found = _scan_lerobot_calibration_cache(tmp_path, robot_type="so101_follower")
+    assert len(found) == 1
+    assert found[0]["source"] == "lerobot_cache"
+    assert found[0]["robot_name"] == "my_follower"
+    assert found[0]["calibration"]["shoulder_pan"]["homing_offset"] == 135
