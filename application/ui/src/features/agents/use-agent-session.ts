@@ -91,7 +91,7 @@ function asPermissionOptions(value: unknown): PermissionOption[] {
         .filter((item) => item.option_id.length > 0);
 }
 
-export const useAgentSession = (projectId?: string) => {
+export const useAgentSession = (projectId?: string, currentPage?: string) => {
     const queryClient = useQueryClient();
     const [selectedAgentId, setSelectedAgentId] = useState<string>('opencode');
     const [sessionId, setSessionId] = useState<string | null>(null);
@@ -168,10 +168,6 @@ export const useAgentSession = (projectId?: string) => {
 
     const createProjectSessionMutation = $api.useMutation('post', '/api/projects/{project_id}/agents/sessions');
     const createGlobalSessionMutation = $api.useMutation('post', '/api/agents/sessions');
-    const closeProjectSessionMutation = $api.useMutation(
-        'delete',
-        '/api/projects/{project_id}/agents/sessions/{session_id}'
-    );
     const closeGlobalSessionMutation = $api.useMutation('delete', '/api/agents/sessions/{session_id}');
     const deleteProjectPreviousMutation = $api.useMutation(
         'delete',
@@ -183,15 +179,11 @@ export const useAgentSession = (projectId?: string) => {
         if (!sessionId) {
             return null;
         }
-        if (projectId) {
-            return fetchClient.PATH('/api/projects/{project_id}/agents/sessions/{session_id}/ws', {
-                params: { path: { project_id: projectId, session_id: sessionId } },
-            });
-        }
+        // Keep the WebSocket URL stable across project navigation so the session never drops.
         return fetchClient.PATH('/api/agents/sessions/{session_id}/ws', {
             params: { path: { session_id: sessionId } },
         });
-    }, [projectId, sessionId]);
+    }, [sessionId]);
 
     const invalidateStudioResources = useCallback(
         (resources: unknown) => {
@@ -425,6 +417,24 @@ export const useAgentSession = (projectId?: string) => {
         },
     });
 
+    const lastSyncedContextRef = useRef<string | null>(null);
+    useEffect(() => {
+        if (!sessionId || readyState !== ReadyState.OPEN) {
+            lastSyncedContextRef.current = null;
+            return;
+        }
+        const key = `${sessionId}|${projectId ?? ''}|${currentPage ?? ''}`;
+        if (lastSyncedContextRef.current === key) {
+            return;
+        }
+        lastSyncedContextRef.current = key;
+        sendJsonMessage({
+            type: 'set_context',
+            project_id: projectId ?? null,
+            page: currentPage ?? null,
+        });
+    }, [currentPage, projectId, readyState, sendJsonMessage, sessionId]);
+
     const startSession = useCallback(
         async (agentId = effectiveAgentId, resumeSessionId?: string) => {
             setItems([]);
@@ -500,10 +510,10 @@ export const useAgentSession = (projectId?: string) => {
         setSessionId(null);
         setConfigOptions([]);
         setIsBusy(false);
+        await closeGlobalSessionMutation.mutateAsync({
+            params: { path: { session_id: current } },
+        });
         if (projectId) {
-            await closeProjectSessionMutation.mutateAsync({
-                params: { path: { project_id: projectId, session_id: current } },
-            });
             void queryClient.invalidateQueries({
                 queryKey: [
                     'get',
@@ -512,9 +522,6 @@ export const useAgentSession = (projectId?: string) => {
                 ],
             });
         } else {
-            await closeGlobalSessionMutation.mutateAsync({
-                params: { path: { session_id: current } },
-            });
             void queryClient.invalidateQueries({
                 queryKey: [
                     'get',
@@ -523,7 +530,7 @@ export const useAgentSession = (projectId?: string) => {
                 ],
             });
         }
-    }, [closeGlobalSessionMutation, closeProjectSessionMutation, effectiveAgentId, projectId, queryClient, sessionId]);
+    }, [closeGlobalSessionMutation, effectiveAgentId, projectId, queryClient, sessionId]);
 
     const sendPrompt = useCallback(
         (text: string, context: Record<string, string | undefined> = {}) => {

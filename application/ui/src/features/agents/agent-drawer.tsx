@@ -178,7 +178,7 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
         cancelTurn,
         respondPermission,
         setConfigOption,
-    } = useAgentSession(projectId);
+    } = useAgentSession(projectId, pathname);
 
     const activeAgent = enabledAgents.find((a) => a.id === selectedAgentId) ?? enabledAgents[0];
     const showManagePanel = !sessionId && (isManagingAgents || enabledAgents.length === 0);
@@ -189,10 +189,10 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
 
     useEffect(() => {
         if (pendingPrompt && sessionId && isConnected && !isBusy) {
-            sendPrompt(pendingPrompt, { page: pathname });
+            sendPrompt(pendingPrompt, { page: pathname, project_id: projectId });
             clearPendingPrompt();
         }
-    }, [clearPendingPrompt, isBusy, isConnected, pathname, pendingPrompt, sendPrompt, sessionId]);
+    }, [clearPendingPrompt, isBusy, isConnected, pathname, pendingPrompt, projectId, sendPrompt, sessionId]);
 
     const starterPrompts = getStarterPrompts(projectId, pathname);
 
@@ -200,7 +200,7 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
         if (!draft.trim()) {
             return;
         }
-        sendPrompt(draft, { page: pathname });
+        sendPrompt(draft, { page: pathname, project_id: projectId });
         setDraft('');
     };
 

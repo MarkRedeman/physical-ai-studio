@@ -272,6 +272,16 @@ async def test_acp_session_manager_prompt_and_permission_roundtrip(tmp_path: Pat
             session_id=session.id,
         )
 
+        # Dynamically switching project context updates both the session and its MCP token
+        other_project_id = uuid4()
+        manager.update_session_project(session, other_project_id)
+        assert session.project_id == other_project_id
+        assert manager.resolve_mcp_token(session.mcp_token) == StudioMcpContext(
+            project_id=other_project_id,
+            session_id=session.id,
+        )
+        manager.update_session_project(session, project_id)
+
         queue = session.subscribe()
         await manager.send_prompt(session, "check my robots")
 

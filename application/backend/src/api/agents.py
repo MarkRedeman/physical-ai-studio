@@ -38,6 +38,8 @@ class _ClientPromptMessage(BaseModel):
     option_id: str | None = None
     config_id: str | None = None
     value: str | None = None
+    project_id: UUID | None = None
+    page: str | None = None
     context: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -118,6 +120,8 @@ async def _handle_client_message(
         await manager.cancel_turn(session)
     elif msg.type == "permission_response" and msg.request_id:
         session.resolve_permission(msg.request_id, msg.option_id)
+    elif msg.type == "set_context":
+        manager.update_session_project(session, msg.project_id)
     elif msg.type == "set_config_option" and msg.config_id and msg.value is not None:
         try:
             await manager.set_config_option(session, msg.config_id, msg.value)
@@ -142,7 +146,11 @@ async def _run_agent_ws(
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason=_LOOPBACK_DISABLED_REASON)
         return
 
-    session = manager.get_session(project_id, session_id)
+    session = (
+        manager.get_session_by_id(session_id)
+        if project_id is None
+        else manager.get_session(project_id, session_id)
+    )
     if session is None:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Agent session not found")
         return

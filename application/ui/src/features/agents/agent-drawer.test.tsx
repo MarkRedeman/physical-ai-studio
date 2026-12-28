@@ -412,6 +412,11 @@ describe('AgentDrawer', () => {
         await user.click(starterChip);
 
         expect(mockSendJsonMessage).toHaveBeenCalledWith({
+            type: 'set_context',
+            project_id: null,
+            page: '/projects',
+        });
+        expect(mockSendJsonMessage).toHaveBeenCalledWith({
             type: 'prompt',
             text: 'Help me set up a new project for my robot and cameras',
             context: { page: '/projects' },

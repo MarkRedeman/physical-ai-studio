@@ -366,9 +366,20 @@ class AcpSessionManager:
 
     def get_session(self, project_id: UUID | None, session_id: str) -> ManagedAgentSession | None:
         session = self._sessions.get(session_id)
-        if session is None or session.project_id != project_id:
+        if session is None:
+            return None
+        if project_id is not None and session.project_id != project_id:
             return None
         return session
+
+    def get_session_by_id(self, session_id: str) -> ManagedAgentSession | None:
+        return self._sessions.get(session_id)
+
+    def update_session_project(self, session: ManagedAgentSession, project_id: UUID | None) -> None:
+        """Update the active project scope for *session* and its MCP token on the fly."""
+        session.project_id = project_id
+        if session.mcp_token in self._tokens:
+            self._tokens[session.mcp_token] = StudioMcpContext(project_id=project_id, session_id=session.id)
 
     def resolve_mcp_token(self, token: str) -> StudioMcpContext | None:
         return self._tokens.get(token)
@@ -736,7 +747,11 @@ class AcpSessionManager:
             session.active_prompt_task.cancel()
 
     async def close_session(self, project_id: UUID | None, session_id: str) -> bool:
-        session = self.get_session(project_id, session_id)
+        session = (
+            self.get_session_by_id(session_id)
+            if project_id is None
+            else self.get_session(project_id, session_id)
+        )
         if session is None:
             return False
         await self._teardown_session(session)
