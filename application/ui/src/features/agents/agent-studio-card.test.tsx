@@ -173,4 +173,38 @@ describe('AgentStudioCardBlock', () => {
         await user.click(screen.getAllByRole('button', { name: 'Preview' })[1]);
         expect(await screen.findByText('Live stream: Discovered Cam')).toBeInTheDocument();
     });
+
+    it('fetches and renders a local Markdown documentation file inside StudioCardDocumentation', async () => {
+        server.use(
+            http.get('/api/agents/docs', () =>
+                HttpResponse.json({
+                    path: 'how-to/environments.md',
+                    title: 'Environment Setup',
+                    content: '# Environment Setup\n\nWire your **leader** and **follower** arms together.',
+                    url: 'https://github.com/open-edge-platform/physical-ai-studio/blob/main/application/docs/how-to/environments.md',
+                })
+            )
+        );
+
+        const user = userEvent.setup();
+        render(
+            <AgentStudioCardBlock
+                raw={JSON.stringify({
+                    type: 'documentation',
+                    path: 'how-to/environments.md',
+                    title: 'Configure Robots, Cameras, and Environments',
+                })}
+            />
+        );
+
+        expect(screen.getByTestId('studio-card-documentation')).toBeInTheDocument();
+        expect(await screen.findByText(/Wire your/i)).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Open on GitHub' })).toHaveAttribute(
+            'href',
+            'https://github.com/open-edge-platform/physical-ai-studio/blob/main/application/docs/how-to/environments.md'
+        );
+
+        await user.click(screen.getByRole('button', { name: 'Collapse' }));
+        expect(screen.queryByText(/Wire your/i)).not.toBeInTheDocument();
+    });
 });

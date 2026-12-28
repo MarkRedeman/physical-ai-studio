@@ -789,6 +789,15 @@ def test_find_documentation_search() -> None:
     assert proj_links["project"]["new_robot"] == "/projects/proj-123/robots/new"
     assert proj_links["project"]["so101_setup"] == "/projects/proj-123/robots/new/so101-setup"
 
+    from agents.mcp_tools_docs import read_documentation_file
+
+    # Resolves Diataxis path via legacy fallback and blocks path traversal
+    doc = read_documentation_file("how-to/environments.md")
+    assert doc is not None
+    assert doc["path"] == "how-to/environments.md"
+    assert len(doc["content"]) > 20
+    assert read_documentation_file("../../etc/passwd") is None
+
 
 def test_context_specific_system_prompts() -> None:
     from agents.prompts import build_studio_system_prompt, build_workspace_agents_md

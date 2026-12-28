@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -21,6 +22,77 @@ if TYPE_CHECKING:
     from agents.mcp_server import StudioMcpContext
 
 DOCS_BASE_URL = "https://github.com/open-edge-platform/physical-ai-studio/blob/main/application/docs"
+_FRONTMATTER_RE = re.compile(r"^---\s*\n.*?\n---\s*\n", re.DOTALL)
+
+# Maps PR #1663 Diataxis paths to the pre-refactor filenames currently on disk so local doc cards
+# render immediately before #1663 merges, and seamlessly use the new paths once merged.
+_LEGACY_DOC_FALLBACK: dict[str, str] = {
+    "getting-started/installation.md": "01-installation.md",
+    "how-to/updating.md": "02-update-existing-installation.md",
+    "getting-started/quickstart.md": "03-getting-started.md",
+    "how-to/environments.md": "04-environment-setup.md",
+    "how-to/datasets.md": "05-recording-datasets.md",
+    "how-to/training.md": "06-training-policies.md",
+    "how-to/remote-training/README.md": "07-remote-training.md",
+    "how-to/deployment.md": "08-deploying-model-policies.md",
+    "how-to/virtual-usb-ports.md": "09-virtual-usb-ports.md",
+    "development/robot-plugins.md": "robot-plugins.md",
+    "reference/robot-plugins.md": "robot-plugins.md",
+}
+
+
+def get_local_docs_root() -> Path:
+    """Return the local `application/docs` directory relative to the backend source tree."""
+    return Path(__file__).resolve().parents[3] / "docs"
+
+
+def resolve_local_doc_file(doc_path: str, *, docs_root: Path | None = None) -> Path | None:
+    """Safely resolve a relative Markdown path under `application/docs/`, falling back to legacy filenames."""
+    cleaned = doc_path.strip().lstrip("/")
+    if not cleaned or ".." in cleaned or not cleaned.endswith(".md"):
+        return None
+
+    root = (docs_root or get_local_docs_root()).resolve()
+    if not root.is_dir():
+        return None
+
+    candidates = [cleaned]
+    if cleaned in _LEGACY_DOC_FALLBACK:
+        candidates.append(_LEGACY_DOC_FALLBACK[cleaned])
+
+    for rel in candidates:
+        candidate = (root / rel).resolve()
+        try:
+            candidate.relative_to(root)
+        except ValueError:
+            continue
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def read_documentation_file(doc_path: str, *, docs_root: Path | None = None) -> dict[str, Any] | None:
+    """Read a local documentation Markdown file and return its title, body, and external URL."""
+    file_path = resolve_local_doc_file(doc_path, docs_root=docs_root)
+    if file_path is None:
+        return None
+
+    raw = file_path.read_text(encoding="utf-8", errors="replace")
+    body = _FRONTMATTER_RE.sub("", raw, count=1).strip()
+
+    catalog_entry = next((e for e in DOCS_CATALOG if e.path == doc_path.strip().lstrip("/")), None)
+    title = catalog_entry.title if catalog_entry else file_path.stem.replace("-", " ").title()
+    for line in body.splitlines():
+        if line.startswith("# "):
+            title = line[2:].strip()
+            break
+
+    return {
+        "path": doc_path.strip().lstrip("/"),
+        "title": title,
+        "content": body,
+        "url": f"{DOCS_BASE_URL}/{doc_path.strip().lstrip('/')}",
+    }
 
 
 @dataclass(frozen=True, slots=True)

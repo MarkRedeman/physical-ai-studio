@@ -13,9 +13,11 @@ from fastapi.websockets import WebSocketDisconnect
 from loguru import logger
 from pydantic import BaseModel, Field
 
+from agents.mcp_tools_docs import read_documentation_file
 from api.dependencies import AcpSessionManagerDep, ProjectServiceDep, SettingsDep
 from core.security.ssh_network_exposure import is_loopback_host
 from schemas.agent import (
+    AgentDocContentResponse,
     AgentInfo,
     AgentServerEvent,
     AgentSessionInfo,
@@ -197,6 +199,16 @@ async def list_agents(manager: AcpSessionManagerDep, settings: SettingsDep) -> l
         disabled_reason=None if enabled else _LOOPBACK_DISABLED_REASON,
         enabled_ids=set(settings.agents.enabled_agents),
     )
+
+
+@router.get("/api/agents/docs")
+async def get_agent_documentation(path: str, settings: SettingsDep) -> AgentDocContentResponse:
+    """Return the local Markdown contents of a Physical AI Studio documentation file."""
+    _ensure_loopback(settings.host)
+    doc = read_documentation_file(path)
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Documentation file '{path}' not found")
+    return AgentDocContentResponse(**doc)
 
 
 # ---------------------------------------------------------------------------

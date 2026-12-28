@@ -92,6 +92,15 @@ class PermissionOptionInfo(BaseModel):
     kind: str
 
 
+class AgentDocContentResponse(BaseModel):
+    """Rendered documentation page returned for inline StudioCardDocumentation visualization."""
+
+    path: str
+    title: str
+    content: str
+    url: str
+
+
 class AgentServerEvent(BaseModel):
     """Envelope for events pushed from the backend to the UI over WebSocket."""
 

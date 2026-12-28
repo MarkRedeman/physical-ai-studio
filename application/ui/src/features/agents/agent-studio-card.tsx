@@ -2,7 +2,9 @@ import { useState } from 'react';
 
 import { Loading } from '@geti-ui/ui';
 import { clsx } from 'clsx';
+import Markdown from 'react-markdown';
 import { Link } from 'react-router';
+import remarkGfm from 'remark-gfm';
 
 import { $api } from '../../api/client';
 import { paths } from '../../paths';
@@ -12,12 +14,14 @@ import { useOptionalProjectId } from '../projects/use-project';
 
 import classes from './agent-studio-card.module.css';
 
-export type StudioEntityType = 'project' | 'robot' | 'camera' | 'environment' | 'dataset' | 'model';
+export type StudioEntityType = 'project' | 'robot' | 'camera' | 'environment' | 'dataset' | 'model' | 'documentation';
 
 export interface StudioCardData {
     type: StudioEntityType;
     id?: string;
     project_id?: string;
+    path?: string;
+    content?: string;
     url?: string;
     edit_url?: string;
     name: string;
@@ -30,7 +34,15 @@ export interface StudioCardData {
     details?: Record<string, string | number | boolean | null | undefined>;
 }
 
-const VALID_TYPES = new Set<StudioEntityType>(['project', 'robot', 'camera', 'environment', 'dataset', 'model']);
+const VALID_TYPES = new Set<StudioEntityType>([
+    'project',
+    'robot',
+    'camera',
+    'environment',
+    'dataset',
+    'model',
+    'documentation',
+]);
 
 const ACCENT_CLASS: Record<StudioEntityType, string> = {
     project: classes.accentProject,
@@ -39,6 +51,7 @@ const ACCENT_CLASS: Record<StudioEntityType, string> = {
     environment: classes.accentEnvironment,
     dataset: classes.accentDataset,
     model: classes.accentModel,
+    documentation: classes.accentDocumentation,
 };
 
 function asOptionalString(value: unknown): string | undefined {
@@ -54,7 +67,8 @@ function normalizeCard(raw: unknown): StudioCardData | null {
     if (!VALID_TYPES.has(rawType as StudioEntityType)) {
         return null;
     }
-    const name = asOptionalString(rec.name) ?? asOptionalString(rec.title);
+    const docPath = asOptionalString(rec.path);
+    const name = asOptionalString(rec.name) ?? asOptionalString(rec.title) ?? docPath;
     if (!name) {
         return null;
     }
@@ -64,7 +78,8 @@ function normalizeCard(raw: unknown): StudioCardData | null {
         asOptionalString(rec.robot_type) ??
         asOptionalString(rec.driver) ??
         asOptionalString(rec.policy) ??
-        asOptionalString(rec.task);
+        asOptionalString(rec.task) ??
+        (rawType === 'documentation' ? docPath : undefined);
 
     const status = asOptionalString(rec.status) ?? asOptionalString(rec.connection_status);
 
@@ -96,6 +111,8 @@ function normalizeCard(raw: unknown): StudioCardData | null {
         type: rawType as StudioEntityType,
         id: asOptionalString(rec.id),
         project_id: asOptionalString(rec.project_id),
+        path: docPath,
+        content: asOptionalString(rec.content),
         url: asOptionalString(rec.url),
         edit_url: asOptionalString(rec.edit_url),
         name,
@@ -213,8 +230,65 @@ const ConfiguredCameraPreview = ({ projectId, cameraId }: { projectId: string; c
     );
 };
 
+export const StudioCardDocumentation = ({ card }: { card: StudioCardData }) => {
+    const [expanded, setExpanded] = useState(true);
+    const shouldFetch = Boolean(card.path) && !card.content;
+    const { data, isPending, isError } = $api.useQuery(
+        'get',
+        '/api/agents/docs',
+        { params: { query: { path: card.path ?? '' } } },
+        { enabled: shouldFetch }
+    );
+
+    const title = data?.title ?? card.name;
+    const markdown = card.content ?? data?.content ?? null;
+    const externalUrl = data?.url ?? (card.url?.startsWith('http') ? card.url : undefined);
+
+    return (
+        <div className={clsx(classes.card, classes.accentDocumentation)} data-testid='studio-card-documentation'>
+            <div className={classes.topRow}>
+                <div className={classes.badges}>
+                    <span className={classes.typeBadge}>documentation</span>
+                </div>
+                <button type='button' className={classes.actionButton} onClick={() => setExpanded((prev) => !prev)}>
+                    {expanded ? 'Collapse' : 'Read doc'}
+                </button>
+            </div>
+
+            <div className={classes.title}>{title}</div>
+            {card.path ? <div className={classes.subtitle}>{card.path}</div> : null}
+
+            {expanded ? (
+                <div className={classes.docBody}>
+                    {isPending && shouldFetch ? (
+                        <Loading mode='inline' />
+                    ) : markdown ? (
+                        <Markdown remarkPlugins={[remarkGfm]}>{markdown}</Markdown>
+                    ) : isError ? (
+                        <div className={classes.previewFallback}>
+                            Could not load local documentation file &ldquo;{card.path}&rdquo;.
+                        </div>
+                    ) : null}
+                </div>
+            ) : null}
+
+            {externalUrl ? (
+                <div className={classes.actions}>
+                    <a href={externalUrl} target='_blank' rel='noopener noreferrer' className={classes.actionLink}>
+                        Open on GitHub
+                    </a>
+                </div>
+            ) : null}
+        </div>
+    );
+};
+
 const SingleStudioCard = ({ card, activeProjectId }: { card: StudioCardData; activeProjectId?: string }) => {
     const [showPreview, setShowPreview] = useState(false);
+
+    if (card.type === 'documentation') {
+        return <StudioCardDocumentation card={card} />;
+    }
     const links = getCardLinks(card, activeProjectId);
     const projectId = card.project_id ?? activeProjectId;
     const inlineCamera = card.type === 'camera' ? buildInlineStreamedCamera(card) : null;
