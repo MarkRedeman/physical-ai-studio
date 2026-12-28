@@ -529,7 +529,11 @@ class BuiltinStudioAgent:
                 idx = int(tc_delta.get("index", 0))
                 acc = tool_calls_by_index.setdefault(
                     idx,
-                    {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+                    {
+                        "id": f"call_{idx}_{uuid4().hex[:6]}",
+                        "type": "function",
+                        "function": {"name": "", "arguments": ""},
+                    },
                 )
                 if tc_delta.get("id"):
                     acc["id"] = str(tc_delta["id"])
@@ -598,14 +602,19 @@ class BuiltinStudioAgent:
             return "".join(content_parts).strip(), tool_calls
 
     async def _execute_tool_call(self, session: _AssistantSession, tool_call: dict[str, Any]) -> dict[str, Any]:
-        call_id = str(tool_call.get("id") or uuid4().hex[:8])
+        call_id = str(tool_call.get("id") or f"call_{uuid4().hex[:8]}")
         fn = tool_call.get("function") or {}
         tool_name = str(fn.get("name") or "")
         raw_args = fn.get("arguments", "{}")
+        display_input: Any
         try:
             parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+            if not isinstance(parsed_args, dict):
+                parsed_args = {}
+            display_input = parsed_args
         except Exception:
             parsed_args = {}
+            display_input = raw_args
 
         await self._conn.session_update(
             session_id=session.session_id,
@@ -615,14 +624,17 @@ class BuiltinStudioAgent:
                 title=tool_name,
                 name=tool_name,
                 status="in_progress",
-                raw_input=parsed_args,
+                raw_input=display_input,
             ),
         )
 
-        if tool_name in _MUTATING_TOOLS:
+        needs_approval = tool_name in _MUTATING_TOOLS or (
+            tool_name == "call_studio_api" and str(parsed_args.get("method", "GET")).strip().upper() != "GET"
+        )
+        if needs_approval:
             perm = await self._conn.request_permission(
                 session_id=session.session_id,
-                tool_call=ToolCallUpdate(tool_call_id=call_id, title=f"Run {tool_name}", raw_input=parsed_args),
+                tool_call=ToolCallUpdate(tool_call_id=call_id, title=f"Run {tool_name}", raw_input=display_input),
                 options=[
                     PermissionOption(option_id="allow", name="Allow", kind="allow_once"),
                     PermissionOption(option_id="deny", name="Deny", kind="reject_once"),

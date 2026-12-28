@@ -390,7 +390,10 @@ async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
             "get_system_hardware",
             "get_live_sessions",
             "list_policies",
+            "list_log_sources",
             "get_recent_logs",
+            "get_openapi_spec",
+            "call_studio_api",
             "create_robot",
             "create_camera",
             "create_environment",
@@ -751,3 +754,35 @@ def test_context_specific_system_prompts() -> None:
 
     assert build_workspace_agents_md(has_project=False).startswith("# Physical AI Studio Workspace")
     assert build_workspace_agents_md(has_project=True).startswith("# Physical AI Studio Project Workspace")
+
+
+def test_filter_openapi_spec() -> None:
+    from agents.mcp_tools_openapi import filter_openapi_spec
+
+    fake_spec = {
+        "info": {"title": "Studio", "version": "0.3.0"},
+        "paths": {
+            "/api/projects/{project_id}/environments": {
+                "post": {
+                    "summary": "Create environment",
+                    "requestBody": {"$ref": "#/components/schemas/Environment"},
+                }
+            },
+            "/api/health": {"get": {"summary": "Health check"}},
+        },
+        "components": {
+            "schemas": {
+                "Environment": {"type": "object", "properties": {"name": {"type": "string"}}},
+                "Unrelated": {"type": "object"},
+            }
+        },
+    }
+
+    overview = filter_openapi_spec(fake_spec)
+    assert overview["path_count"] == 2
+    assert "/api/health" in overview["paths_index"]
+
+    filtered = filter_openapi_spec(fake_spec, path_filter="/environments")
+    assert list(filtered["paths"].keys()) == ["/api/projects/{project_id}/environments"]
+    assert "Environment" in filtered["schemas"]
+    assert "Unrelated" not in filtered["schemas"]

@@ -98,6 +98,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         camera_claim_registry=app.state.camera_claim_registry,
         runtime_session_registry=app.state.runtime_session_registry,
         simulation_manager=app.state.simulation_manager,
+        get_openapi_spec_fn=app.openapi,
         on_invalidate=acp_session_manager.notify_invalidate,
         settings=settings,
     )

@@ -112,11 +112,18 @@ const ChatItemView = ({
     }
 
     if (item.kind === 'permission') {
+        const formattedInput =
+            item.rawInput !== undefined && item.rawInput !== null
+                ? typeof item.rawInput === 'string'
+                    ? item.rawInput
+                    : JSON.stringify(item.rawInput, null, 2)
+                : null;
         return (
             <div className={classes.permissionCard}>
                 <Text>
                     <strong>Approval required:</strong> {item.title}
                 </Text>
+                {formattedInput ? <pre className={classes.permissionPayload}>{formattedInput}</pre> : null}
                 {item.resolved ? (
                     <Text>{item.resolvedOptionId ? `Selected: ${item.resolvedOptionId}` : 'Denied'}</Text>
                 ) : (
@@ -382,16 +389,33 @@ export const AgentDrawer = ({ projectId, onClose }: AgentDrawerProps) => {
                         </div>
                     </Flex>
                 ) : (
-                    items.map((item, idx) => (
-                        <ChatItemView
-                            key={item.id}
-                            item={item}
-                            isLatest={idx === items.length - 1}
-                            canInteract={isConnected && !isBusy}
-                            onSelectSuggestion={(promptText) => sendPrompt(promptText, { page: pathname })}
-                            onRespondPermission={respondPermission}
-                        />
-                    ))
+                    <>
+                        {items.map((item, idx) => (
+                            <ChatItemView
+                                key={item.id}
+                                item={item}
+                                isLatest={idx === items.length - 1}
+                                canInteract={isConnected && !isBusy}
+                                onSelectSuggestion={(promptText) => sendPrompt(promptText, { page: pathname })}
+                                onRespondPermission={respondPermission}
+                            />
+                        ))}
+                        {isBusy ? (
+                            <div className={classes.busyIndicator} role='status' aria-live='polite'>
+                                <ProgressCircle size='S' isIndeterminate aria-label='Agent working' />
+                                <span>
+                                    {(() => {
+                                        const runningTool = [...items]
+                                            .reverse()
+                                            .find((i) => i.kind === 'tool' && i.status === 'in_progress');
+                                        return runningTool && runningTool.kind === 'tool'
+                                            ? `Running ${runningTool.title}…`
+                                            : 'Thinking…';
+                                    })()}
+                                </span>
+                            </div>
+                        ) : null}
+                    </>
                 )}
                 <div ref={messagesEndRef} />
             </div>

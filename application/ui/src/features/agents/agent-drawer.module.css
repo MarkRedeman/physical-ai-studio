@@ -265,6 +265,29 @@
     gap: var(--spectrum-global-dimension-size-100);
 }
 
+.permissionPayload {
+    margin: 0;
+    padding: 0.45rem;
+    max-height: 180px;
+    overflow: auto;
+    border-radius: var(--spectrum-alias-border-radius-small);
+    background-color: var(--spectrum-global-color-gray-75);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.78rem;
+    line-height: 1.4;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.busyIndicator {
+    display: flex;
+    align-items: center;
+    gap: var(--spectrum-global-dimension-size-100);
+    font-size: 0.84rem;
+    opacity: 0.8;
+    padding: var(--spectrum-global-dimension-size-50) 0;
+}
+
 .errorCard {
     padding: var(--spectrum-global-dimension-size-100);
     border-radius: var(--spectrum-alias-border-radius-small);

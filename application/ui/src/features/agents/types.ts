@@ -63,6 +63,7 @@ export type AgentChatItem =
           kind: 'permission';
           requestId: string;
           title: string;
+          rawInput?: unknown;
           options: PermissionOption[];
           resolvedOptionId?: string | null;
           resolved: boolean;

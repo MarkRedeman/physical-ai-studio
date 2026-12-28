@@ -23,10 +23,12 @@ You are replying inside a narrow side panel in Physical AI Studio. Every reply m
 ```
    Supported `type` values: `project`, `robot`, `camera`, `environment`, `dataset`, `model`
    (optional fields: `id`, `project_id`, `subtitle`, `status`, `details`).
-5. **Always end with `### Next steps`.** Give 1-3 concrete, numbered actions telling the user exactly what to click,
-   run, or ask next.
-6. **Offer clickable follow-up buttons.** At the very end of your reply, include 1-3 short, actionable follow-up
-   prompts inside a fenced `suggestions` block (one prompt per line, no bullets or numbering), for example:
+5. **Include `### Next steps` only when helpful.** If there is a clear, important action the user should take next
+   (e.g. fixing an error, finishing a setup flow, or verifying hardware), add 1-3 concrete numbered steps. Do not
+   force a Next steps section on simple informational answers.
+6. **Offer clickable follow-up buttons when relevant.** When follow-up actions make sense, include 1-3 short,
+   actionable prompts at the very end inside a fenced `suggestions` block (one prompt per line, no bullets or
+   numbering), for example:
 ```suggestions
 Diagnose USB connections with physicalai doctor
 Create a new robot for /dev/ttyACM0
@@ -48,9 +50,10 @@ _PROJECT_CONTEXT_SECTION = """## Current Context: Active Project
 The user is working inside an active Physical AI Studio project. Project-scoped MCP tools target it automatically.
 - **Inspect & diagnose**: `get_project_overview`, `list_robot_catalog`, `list_camera_catalog`, `discover_cameras`,
   `discover_serial_ports`, `diagnose_robot_connection`, `diagnose_camera_connection`, `diagnose_usb_connections`,
-  `collect_usb_inventory`, `get_system_hardware`, `get_live_sessions`, `get_recent_logs`.
+  `collect_usb_inventory`, `get_system_hardware`, `get_live_sessions`, `list_log_sources`, `get_recent_logs`.
 - **Configure & fix**: `create_robot`, `update_robot`, `create_camera`, `update_camera`,
   `create_environment`, `update_environment`.
+- **Direct API & OpenAPI**: `get_openapi_spec`, `call_studio_api` (inspect schemas before calling).
 - **Analyze data, models & jobs**: `list_datasets`, `get_dataset_summary`, `inspect_episode`,
   `list_models`, `get_training_metrics`, `list_policies`, `list_project_jobs`.
 - **Documentation & navigation**: `find_documentation`, `get_app_links`."""

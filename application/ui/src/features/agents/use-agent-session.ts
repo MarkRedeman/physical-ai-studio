@@ -240,6 +240,9 @@ export const useAgentSession = (projectId?: string) => {
                 if (options.length > 0) {
                     setConfigOptions(options);
                 }
+                if (typeof data.status === 'string') {
+                    setIsBusy(data.status === 'busy');
+                }
                 return;
             }
 
@@ -313,10 +316,28 @@ export const useAgentSession = (projectId?: string) => {
             }
 
             if (type === 'tool_call_progress') {
-                const toolCallId = asString(data.tool_call_id);
+                const toolCallId = asString(data.tool_call_id, `tc-${Date.now()}`);
                 const nextContent = asToolContent(data.content);
-                setItems((prev) =>
-                    prev.map((item) => {
+                setItems((prev) => {
+                    const exists = prev.some((item) => item.kind === 'tool' && item.toolCallId === toolCallId);
+                    if (!exists) {
+                        return [
+                            ...prev,
+                            {
+                                id: `tool-${toolCallId}-${prev.length}`,
+                                kind: 'tool',
+                                toolCallId,
+                                title: asString(data.title, asString(data.name, 'Tool call')),
+                                name: typeof data.name === 'string' ? data.name : undefined,
+                                toolKind: typeof data.kind === 'string' ? data.kind : undefined,
+                                status: asString(data.status, 'completed'),
+                                rawInput: data.raw_input,
+                                rawOutput: data.raw_output,
+                                content: nextContent.length > 0 ? nextContent : undefined,
+                            },
+                        ];
+                    }
+                    return prev.map((item) => {
                         if (item.kind !== 'tool' || item.toolCallId !== toolCallId) {
                             return item;
                         }
@@ -336,8 +357,8 @@ export const useAgentSession = (projectId?: string) => {
                                     : item.rawOutput,
                             content: nextContent.length > 0 ? nextContent : item.content,
                         };
-                    })
-                );
+                    });
+                });
                 return;
             }
 
@@ -351,6 +372,7 @@ export const useAgentSession = (projectId?: string) => {
                         kind: 'permission',
                         requestId,
                         title: asString(data.title, 'Permission requested'),
+                        rawInput: data.raw_input,
                         options: asPermissionOptions(data.options),
                         resolved: false,
                     },
@@ -385,6 +407,12 @@ export const useAgentSession = (projectId?: string) => {
 
     const { sendJsonMessage, readyState } = useWebSocket(wsUrl, {
         shouldReconnect: () => false,
+        onClose: () => {
+            setIsBusy(false);
+        },
+        onError: () => {
+            setIsBusy(false);
+        },
         onMessage: (messageEvent) => {
             try {
                 const parsed: unknown = JSON.parse(String(messageEvent.data));

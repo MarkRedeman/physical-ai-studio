@@ -10,6 +10,7 @@ from collections import deque
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -20,7 +21,9 @@ from starlette.responses import JSONResponse
 
 from agents.mcp_tools_analysis import register_analysis_tools
 from agents.mcp_tools_docs import register_docs_tools
+from agents.mcp_tools_openapi import register_openapi_tools
 from api.camera_catalog import discover_cameras as probe_catalog_cameras
+from core.logging.utils import get_job_logs_path
 from db import get_async_db_session_ctx
 from plugins.catalog_registry import get_camera_catalog_registry, get_robot_catalog_registry
 from robots.robot_service import RobotService
@@ -37,8 +40,6 @@ from settings import Settings, get_settings
 from utils.serial_robot_tools import RobotConnectionManager
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from starlette.types import ASGIApp, Receive, Scope, Send
 
     from runtime_session.registry import RuntimeSessionRegistry
@@ -89,7 +90,6 @@ def _register_diagnostic_tools(
     mcp: MCPServer,
     *,
     camera_claim_registry: CameraClaimRegistry | None,
-    settings: Settings,
 ) -> None:
     @mcp.tool()
     async def list_projects() -> list[dict[str, Any]]:
@@ -204,22 +204,87 @@ def _register_diagnostic_tools(
             )
         return ports
 
+
+def _register_log_tools(mcp: MCPServer, *, settings: Settings) -> None:
     @mcp.tool()
-    async def get_recent_logs(source: str = "application", lines: int = 80) -> dict[str, Any]:
-        """Read the most recent lines from a Studio log file (application, robot-control, training, inference)."""
+    async def list_log_sources() -> list[dict[str, Any]]:
+        """List available Studio application, worker, and recent job log sources."""
+        sources: list[dict[str, Any]] = []
+        for source_id, static_src in STATIC_SOURCES.items():
+            path = settings.log_dir / static_src.filename
+            sources.append(
+                {
+                    "id": source_id,
+                    "name": static_src.name,
+                    "type": static_src.type,
+                    "exists": path.is_file(),
+                    "size_bytes": path.stat().st_size if path.is_file() else 0,
+                }
+            )
+        if settings.log_dir.is_dir():
+            job_logs = sorted(
+                settings.log_dir.glob("job-*.log"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )[:15]
+            for job_path in job_logs:
+                sources.append(
+                    {
+                        "id": job_path.stem,
+                        "name": f"Job log ({job_path.stem})",
+                        "type": "job",
+                        "exists": True,
+                        "size_bytes": job_path.stat().st_size,
+                    }
+                )
+        return sources
+
+    @mcp.tool()
+    async def get_recent_logs(
+        source: str = "application",
+        lines: int = 100,
+        query: str | None = None,
+        level: str | None = None,
+    ) -> dict[str, Any]:
+        """Read recent lines from a Studio log file (application, robot-control, training, inference, or job-<id>).
+
+        Args:
+            source: Log source id (call `list_log_sources` to see available sources).
+            lines: Maximum number of matching lines to return (1-300).
+            query: Optional case-insensitive substring filter.
+            level: Optional log level filter (e.g. 'ERROR', 'WARNING', 'INFO').
+        """
         clamped_lines = max(1, min(lines, 300))
         static_source = STATIC_SOURCES.get(source)
-        if static_source is None:
+        if static_source is not None:
+            log_path = settings.log_dir / static_source.filename
+        elif source.startswith("job-"):
+            log_path = Path(get_job_logs_path(source.removeprefix("job-")))
+        else:
             return {
-                "error": f"Unknown log source {source!r}. Available: {sorted(STATIC_SOURCES.keys())}",
+                "error": f"Unknown log source {source!r}. Available static sources: {sorted(STATIC_SOURCES.keys())}",
                 "lines": [],
             }
-        log_path = settings.log_dir / static_source.filename
+
+        if not log_path.is_file():
+            return {"source": source, "path": str(log_path), "exists": False, "lines": []}
+
+        # Read a larger tail window when filtering so matches aren't missed.
+        window = clamped_lines * 10 if (query or level) else clamped_lines
+        raw_lines = _read_tail_lines(log_path, min(window, 5000))
+        q_lower = query.lower() if query else None
+        lvl_upper = level.upper() if level else None
+        filtered = [
+            line
+            for line in raw_lines
+            if (q_lower is None or q_lower in line.lower()) and (lvl_upper is None or lvl_upper in line.upper())
+        ]
         return {
             "source": source,
             "path": str(log_path),
-            "exists": log_path.is_file(),
-            "lines": _read_tail_lines(log_path, clamped_lines),
+            "exists": True,
+            "total_matched": len(filtered),
+            "lines": filtered[-clamped_lines:],
         }
 
 
@@ -460,19 +525,32 @@ def _register_setup_tools(mcp: MCPServer, *, on_invalidate: InvalidateCallback |
         robots: list[dict[str, Any]],
         cameras: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """Create a new environment linking robots (with tele_operator) and cameras in the active project."""
+        """Create a new environment linking robots and cameras in the active project.
+
+        Each item in `robots` MUST have shape:
+          {"robot_id": "<follower_uuid>", "tele_operator": {"type": "robot", "robot_id": "<leader_uuid>"}}
+        or {"robot_id": "<uuid>", "tele_operator": {"type": "none"}}
+        or {"robot_id": "<simulated_follower_uuid>", "tele_operator": {"type": "autopilot"}}.
+        Each item in `cameras` MUST have shape: {"camera_id": "<camera_uuid>"}.
+        """
         pid = _require_project_id()
         robot_registry = get_robot_catalog_registry()
-        environment = Environment.model_validate(
-            {
-                "id": uuid4(),
-                "name": name,
-                "robots": robots,
-                "cameras": cameras or [],
+        try:
+            environment = Environment.model_validate(
+                {
+                    "id": uuid4(),
+                    "name": name,
+                    "robots": robots,
+                    "cameras": cameras or [],
+                }
+            )
+            async with get_async_db_session_ctx() as db:
+                created = await EnvironmentService(db, robot_registry).create_environment(pid, environment)
+        except Exception as exc:
+            return {
+                "error": str(exc),
+                "expected_schema": Environment.model_json_schema(),
             }
-        )
-        async with get_async_db_session_ctx() as db:
-            created = await EnvironmentService(db, robot_registry).create_environment(pid, environment)
         _notify_invalidate(["environments"])
         return created.model_dump(mode="json")
 
@@ -581,6 +659,7 @@ def create_studio_mcp_server(
     camera_claim_registry: CameraClaimRegistry | None = None,
     runtime_session_registry: RuntimeSessionRegistry | None = None,
     simulation_manager: SimulationManager | None = None,
+    get_openapi_spec_fn: Callable[[], dict[str, Any]] | None = None,
     on_invalidate: InvalidateCallback | None = None,
     settings: Settings | None = None,
 ) -> MCPServer:
@@ -590,10 +669,18 @@ def create_studio_mcp_server(
         name="physicalai-studio",
         instructions=(
             "Tools for inspecting, diagnosing, and configuring the active Physical AI Studio project "
-            "(robots, cameras, environments, local hardware, datasets, models, and logs)."
+            "(robots, cameras, environments, local hardware, datasets, models, OpenAPI spec, and logs)."
         ),
     )
-    _register_diagnostic_tools(mcp, camera_claim_registry=camera_claim_registry, settings=resolved_settings)
+
+    def _notify_invalidate(resources: list[str]) -> None:
+        if on_invalidate is not None:
+            ctx = _current_ctx.get()
+            if ctx is not None:
+                on_invalidate(ctx.session_id, resources)
+
+    _register_diagnostic_tools(mcp, camera_claim_registry=camera_claim_registry)
+    _register_log_tools(mcp, settings=resolved_settings)
     _register_robot_diagnostic_tool(mcp, runtime_session_registry=runtime_session_registry)
     _register_camera_diagnostic_tool(mcp, camera_claim_registry=camera_claim_registry)
     _register_usb_doctor_tool(mcp)
@@ -606,6 +693,12 @@ def create_studio_mcp_server(
         simulation_manager=simulation_manager,
     )
     register_docs_tools(mcp, require_ctx=_require_ctx)
+    register_openapi_tools(
+        mcp,
+        get_openapi_spec_fn=get_openapi_spec_fn,
+        api_base_url=f"http://127.0.0.1:{resolved_settings.port}",
+        notify_invalidate=_notify_invalidate,
+    )
     return mcp
 
 
