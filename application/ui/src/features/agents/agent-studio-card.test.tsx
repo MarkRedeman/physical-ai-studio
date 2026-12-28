@@ -27,10 +27,33 @@ describe('AgentStudioCardBlock', () => {
         expect(screen.getByText('offline')).toBeInTheDocument();
         expect(screen.getByText('port: /dev/ttyACM0')).toBeInTheDocument();
 
-        const openLink = screen.getByRole('link', { name: 'Open' });
-        expect(openLink).toHaveAttribute('href', `/projects/${PROJECT_ID}/robots/robot-1`);
+        const showLink = screen.getByRole('link', { name: 'Show' });
+        expect(showLink).toHaveAttribute('href', `/projects/${PROJECT_ID}/robots/robot-1`);
         const editLink = screen.getByRole('link', { name: 'Edit' });
         expect(editLink).toHaveAttribute('href', `/projects/${PROJECT_ID}/robots/robot-1/edit`);
+    });
+
+    it('renders Show and Edit buttons outside a project when project_id is provided on the card', () => {
+        const raw = JSON.stringify({
+            type: 'environment',
+            id: 'env-1',
+            project_id: 'proj-99',
+            name: 'SO101 Teleop',
+        });
+
+        render(<AgentStudioCardBlock raw={raw} />, {
+            route: '/projects',
+            path: '/projects',
+        });
+
+        expect(screen.getByRole('link', { name: 'Show' })).toHaveAttribute(
+            'href',
+            '/projects/proj-99/environments/env-1'
+        );
+        expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute(
+            'href',
+            '/projects/proj-99/environments/env-1/edit'
+        );
     });
 
     it('renders a stack of multiple domain cards (camera, dataset, model, project)', () => {

@@ -12,6 +12,8 @@ export interface StudioCardData {
     type: StudioEntityType;
     id?: string;
     project_id?: string;
+    url?: string;
+    edit_url?: string;
     name: string;
     subtitle?: string;
     status?: string;
@@ -75,6 +77,8 @@ function normalizeCard(raw: unknown): StudioCardData | null {
         type: rawType as StudioEntityType,
         id: asOptionalString(rec.id),
         project_id: asOptionalString(rec.project_id),
+        url: asOptionalString(rec.url),
+        edit_url: asOptionalString(rec.edit_url),
         name,
         subtitle,
         status,
@@ -87,33 +91,47 @@ function getCardLinks(card: StudioCardData, activeProjectId?: string): Array<{ l
     if (card.type === 'project' && card.id) {
         return [{ label: 'Open project', to: paths.project.index({ project_id: card.id }) }];
     }
-    if (!projectId) {
-        return [];
+    if (projectId) {
+        if (card.type === 'robot' && card.id) {
+            return [
+                { label: 'Show', to: paths.project.robots.show({ project_id: projectId, robot_id: card.id }) },
+                { label: 'Edit', to: paths.project.robots.edit({ project_id: projectId, robot_id: card.id }) },
+            ];
+        }
+        if (card.type === 'camera' && card.id) {
+            return [
+                { label: 'Show', to: paths.project.cameras.show({ project_id: projectId, camera_id: card.id }) },
+                { label: 'Edit', to: paths.project.cameras.edit({ project_id: projectId, camera_id: card.id }) },
+            ];
+        }
+        if (card.type === 'environment' && card.id) {
+            return [
+                {
+                    label: 'Show',
+                    to: paths.project.environments.show({ project_id: projectId, environment_id: card.id }),
+                },
+                {
+                    label: 'Edit',
+                    to: paths.project.environments.edit({ project_id: projectId, environment_id: card.id }),
+                },
+            ];
+        }
+        if (card.type === 'dataset' && card.id) {
+            return [{ label: 'Show', to: paths.project.datasets.show({ project_id: projectId, dataset_id: card.id }) }];
+        }
+        if (card.type === 'model') {
+            return [{ label: 'View models', to: paths.project.models.index({ project_id: projectId }) }];
+        }
     }
-    if (card.type === 'robot' && card.id) {
-        return [
-            { label: 'Open', to: paths.project.robots.show({ project_id: projectId, robot_id: card.id }) },
-            { label: 'Edit', to: paths.project.robots.edit({ project_id: projectId, robot_id: card.id }) },
-        ];
+
+    const fallbackLinks: Array<{ label: string; to: string }> = [];
+    if (card.url && card.url.startsWith('/') && !card.url.startsWith('//')) {
+        fallbackLinks.push({ label: 'Show', to: card.url });
     }
-    if (card.type === 'camera' && card.id) {
-        return [
-            { label: 'Open', to: paths.project.cameras.show({ project_id: projectId, camera_id: card.id }) },
-            { label: 'Edit', to: paths.project.cameras.edit({ project_id: projectId, camera_id: card.id }) },
-        ];
+    if (card.edit_url && card.edit_url.startsWith('/') && !card.edit_url.startsWith('//')) {
+        fallbackLinks.push({ label: 'Edit', to: card.edit_url });
     }
-    if (card.type === 'environment' && card.id) {
-        return [
-            { label: 'Open', to: paths.project.environments.show({ project_id: projectId, environment_id: card.id }) },
-        ];
-    }
-    if (card.type === 'dataset' && card.id) {
-        return [{ label: 'Open', to: paths.project.datasets.show({ project_id: projectId, dataset_id: card.id }) }];
-    }
-    if (card.type === 'model') {
-        return [{ label: 'View models', to: paths.project.models.index({ project_id: projectId }) }];
-    }
-    return [];
+    return fallbackLinks;
 }
 
 function getStatusClass(status: string): string {

@@ -21,8 +21,8 @@ You are replying inside a narrow side panel in Physical AI Studio. Every reply m
 ```studio-card
 {"type": "robot", "id": "<uuid>", "name": "SO-101", "robot_type": "SO101_Follower", "status": "online"}
 ```
-   Supported `type` values: `project`, `robot`, `camera`, `environment`, `dataset`, `model`
-   (optional fields: `id`, `project_id`, `subtitle`, `status`, `details`).
+   Supported `type` values: `project`, `robot`, `camera`, `environment`, `dataset`, `model`.
+   Always include `id` and `project_id` (from tool results) so Open/Edit buttons render even outside a project.
 5. **Include `### Next steps` only when helpful.** If there is a clear, important action the user should take next
    (e.g. fixing an error, finishing a setup flow, or verifying hardware), add 1-3 concrete numbered steps. Do not
    force a Next steps section on simple informational answers.

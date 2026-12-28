@@ -91,7 +91,7 @@ describe('AgentMarkdown', () => {
 
         expect(screen.getByTestId('studio-card-robot')).toBeInTheDocument();
         expect(screen.getByText('SO-101')).toBeInTheDocument();
-        expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/projects/p-1/robots/r-1');
+        expect(screen.getByRole('link', { name: 'Show' })).toHaveAttribute('href', '/projects/p-1/robots/r-1');
     });
 
     it('renders valid relative in-app paths as React Router links and strips hallucinated routes', () => {

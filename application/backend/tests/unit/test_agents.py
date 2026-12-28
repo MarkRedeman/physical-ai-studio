@@ -480,6 +480,30 @@ async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
         assert "video_recording_presets" in hw_result
         assert hw_result["app_links"]["settings"] == "/settings"
 
+        # Invalid create_environment payload returns structured error instead of opaque exception
+        bad_env_resp = await client.post(
+            "/",
+            headers=auth_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {
+                    "name": "create_environment",
+                    "arguments": {
+                        "name": "Bad Env",
+                        "robots": [{"robot_id": str(uuid4()), "tele_operator": False}],
+                    },
+                },
+            },
+        )
+        assert bad_env_resp.status_code == 200
+        bad_env = bad_env_resp.json()["result"]["structuredContent"]
+        assert bad_env["ok"] is False
+        assert bad_env["retryable"] is False
+        assert "error" in bad_env
+        assert "expected_schema" in bad_env
+
         # Verify mcp_cli helper works against the same authenticated MCP endpoint
         from agents.mcp_cli import call_mcp_tool, list_mcp_tools
 

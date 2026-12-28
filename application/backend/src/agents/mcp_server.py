@@ -79,6 +79,19 @@ def _require_project_id(project_id_override: str | None = None) -> UUID:
     return ctx.project_id
 
 
+def _tool_error(exc: Exception, *, expected_schema: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Return a structured, actionable error dict so FastMCP never swallows exception details."""
+    result: dict[str, Any] = {
+        "ok": False,
+        "error": str(exc),
+        "error_type": type(exc).__name__,
+        "retryable": False,
+    }
+    if expected_schema is not None:
+        result["expected_schema"] = expected_schema
+    return result
+
+
 def _read_tail_lines(path: Path, limit: int) -> list[str]:
     if not path.is_file():
         return []
@@ -294,13 +307,16 @@ def _register_robot_diagnostic_tool(
     runtime_session_registry: RuntimeSessionRegistry | None,
 ) -> None:
     @mcp.tool()
-    async def diagnose_robot_connection(robot_id: str) -> dict[str, Any]:
+    async def diagnose_robot_connection(robot_id: str, project_id: str | None = None) -> dict[str, Any]:
         """Run non-actuating connection diagnostics on a configured robot (probe, serial permissions, locks)."""
-        pid = _require_project_id()
-        rid = UUID(robot_id)
-        robot_registry = get_robot_catalog_registry()
-        async with get_async_db_session_ctx() as db:
-            robot = await RobotService(db, robot_registry).get_robot_by_id(pid, rid)
+        try:
+            pid = _require_project_id(project_id)
+            rid = UUID(robot_id)
+            robot_registry = get_robot_catalog_registry()
+            async with get_async_db_session_ctx() as db:
+                robot = await RobotService(db, robot_registry).get_robot_by_id(pid, rid)
+        except Exception as exc:
+            return _tool_error(exc)
 
         if isinstance(robot, UnavailableRobot):
             return {
@@ -372,14 +388,17 @@ def _register_camera_diagnostic_tool(
     camera_claim_registry: CameraClaimRegistry | None,
 ) -> None:
     @mcp.tool()
-    async def diagnose_camera_connection(camera_id: str) -> dict[str, Any]:
+    async def diagnose_camera_connection(camera_id: str, project_id: str | None = None) -> dict[str, Any]:
         """Diagnose a configured camera's hardware availability, fingerprint match, and active claims."""
-        pid = _require_project_id()
-        cid = UUID(camera_id)
-        robot_registry = get_robot_catalog_registry()
-        camera_registry = get_camera_catalog_registry()
-        async with get_async_db_session_ctx() as db:
-            camera = await ProjectCameraService(db, robot_registry).get_camera_by_id(pid, cid)
+        try:
+            pid = _require_project_id(project_id)
+            cid = UUID(camera_id)
+            robot_registry = get_robot_catalog_registry()
+            camera_registry = get_camera_catalog_registry()
+            async with get_async_db_session_ctx() as db:
+                camera = await ProjectCameraService(db, robot_registry).get_camera_by_id(pid, cid)
+        except Exception as exc:
+            return _tool_error(exc)
 
         definition = camera_registry.get_definition(camera.driver)
         if definition is None:
@@ -463,12 +482,18 @@ def _register_setup_tools(mcp: MCPServer, *, on_invalidate: InvalidateCallback |
     @mcp.tool()
     async def create_project(name: str) -> dict[str, Any]:
         """Create a new Physical AI Studio project."""
-        _require_ctx()
-        project = Project(id=uuid4(), name=name)
-        async with get_async_db_session_ctx() as db:
-            created = await ProjectService(db).create_project(project)
+        try:
+            _require_ctx()
+            project = Project(id=uuid4(), name=name)
+            async with get_async_db_session_ctx() as db:
+                created = await ProjectService(db).create_project(project)
+        except Exception as exc:
+            return _tool_error(exc)
         _notify_invalidate(["projects"])
-        return created.model_dump(mode="json")
+        return {
+            **created.model_dump(mode="json"),
+            "app_links": {"project": f"/projects/{created.id}", "robots": f"/projects/{created.id}/robots"},
+        }
 
     @mcp.tool()
     async def create_robot(
@@ -477,21 +502,31 @@ def _register_setup_tools(mcp: MCPServer, *, on_invalidate: InvalidateCallback |
         payload: dict[str, Any],
         project_id: str | None = None,
     ) -> dict[str, Any]:
-        """Create a new robot in the active project. Check list_robot_catalog first for valid robot_type and payload."""
-        pid = _require_project_id(project_id)
-        robot_registry = get_robot_catalog_registry()
-        robot = RobotAdapter.validate_python(
-            {
-                "id": uuid4(),
-                "name": name,
-                "type": robot_type,
-                "payload": payload,
-            }
-        )
-        async with get_async_db_session_ctx() as db:
-            created = await RobotService(db, robot_registry).create_robot(pid, robot)
+        """Create a new robot in the active project (or explicit `project_id`). Check list_robot_catalog first."""
+        try:
+            pid = _require_project_id(project_id)
+            robot_registry = get_robot_catalog_registry()
+            robot = RobotAdapter.validate_python(
+                {
+                    "id": uuid4(),
+                    "name": name,
+                    "type": robot_type,
+                    "payload": payload,
+                }
+            )
+            async with get_async_db_session_ctx() as db:
+                created = await RobotService(db, robot_registry).create_robot(pid, robot)
+        except Exception as exc:
+            return _tool_error(exc)
         _notify_invalidate(["robots"])
-        return created.model_dump(mode="json")
+        return {
+            **created.model_dump(mode="json"),
+            "project_id": str(pid),
+            "app_links": {
+                "open": f"/projects/{pid}/robots/{created.id}",
+                "edit": f"/projects/{pid}/robots/{created.id}/edit",
+            },
+        }
 
     @mcp.tool()
     async def create_camera(
@@ -500,32 +535,44 @@ def _register_setup_tools(mcp: MCPServer, *, on_invalidate: InvalidateCallback |
         payload: dict[str, Any],
         fingerprint: dict[str, Any] | None = None,
         hardware_name: str | None = None,
+        project_id: str | None = None,
     ) -> dict[str, Any]:
-        """Create a new camera in the active project. Check list_camera_catalog and discover_cameras first."""
-        pid = _require_project_id()
-        robot_registry = get_robot_catalog_registry()
-        camera = CameraAdapter.validate_python(
-            {
-                "id": uuid4(),
-                "name": name,
-                "driver": driver,
-                "fingerprint": fingerprint,
-                "hardware_name": hardware_name,
-                "payload": payload,
-            }
-        )
-        async with get_async_db_session_ctx() as db:
-            created = await ProjectCameraService(db, robot_registry).create_camera(pid, camera)
+        """Create a new camera in the active project (or explicit `project_id`). Check list_camera_catalog first."""
+        try:
+            pid = _require_project_id(project_id)
+            robot_registry = get_robot_catalog_registry()
+            camera = CameraAdapter.validate_python(
+                {
+                    "id": uuid4(),
+                    "name": name,
+                    "driver": driver,
+                    "fingerprint": fingerprint,
+                    "hardware_name": hardware_name,
+                    "payload": payload,
+                }
+            )
+            async with get_async_db_session_ctx() as db:
+                created = await ProjectCameraService(db, robot_registry).create_camera(pid, camera)
+        except Exception as exc:
+            return _tool_error(exc)
         _notify_invalidate(["cameras"])
-        return created.model_dump(mode="json")
+        return {
+            **created.model_dump(mode="json"),
+            "project_id": str(pid),
+            "app_links": {
+                "open": f"/projects/{pid}/cameras/{created.id}",
+                "edit": f"/projects/{pid}/cameras/{created.id}/edit",
+            },
+        }
 
     @mcp.tool()
     async def create_environment(
         name: str,
         robots: list[dict[str, Any]],
         cameras: list[dict[str, Any]] | None = None,
+        project_id: str | None = None,
     ) -> dict[str, Any]:
-        """Create a new environment linking robots and cameras in the active project.
+        """Create a new environment linking robots and cameras in the active project (or explicit `project_id`).
 
         Each item in `robots` MUST have shape:
           {"robot_id": "<follower_uuid>", "tele_operator": {"type": "robot", "robot_id": "<leader_uuid>"}}
@@ -533,9 +580,9 @@ def _register_setup_tools(mcp: MCPServer, *, on_invalidate: InvalidateCallback |
         or {"robot_id": "<simulated_follower_uuid>", "tele_operator": {"type": "autopilot"}}.
         Each item in `cameras` MUST have shape: {"camera_id": "<camera_uuid>"}.
         """
-        pid = _require_project_id()
-        robot_registry = get_robot_catalog_registry()
         try:
+            pid = _require_project_id(project_id)
+            robot_registry = get_robot_catalog_registry()
             environment = Environment.model_validate(
                 {
                     "id": uuid4(),
@@ -547,12 +594,16 @@ def _register_setup_tools(mcp: MCPServer, *, on_invalidate: InvalidateCallback |
             async with get_async_db_session_ctx() as db:
                 created = await EnvironmentService(db, robot_registry).create_environment(pid, environment)
         except Exception as exc:
-            return {
-                "error": str(exc),
-                "expected_schema": Environment.model_json_schema(),
-            }
+            return _tool_error(exc, expected_schema=Environment.model_json_schema())
         _notify_invalidate(["environments"])
-        return created.model_dump(mode="json")
+        return {
+            **created.model_dump(mode="json"),
+            "project_id": str(pid),
+            "app_links": {
+                "open": f"/projects/{pid}/environments/{created.id}",
+                "edit": f"/projects/{pid}/environments/{created.id}/edit",
+            },
+        }
 
 
 def _register_update_tools(mcp: MCPServer, *, on_invalidate: InvalidateCallback | None) -> None:
@@ -567,29 +618,40 @@ def _register_update_tools(mcp: MCPServer, *, on_invalidate: InvalidateCallback 
         robot_id: str,
         name: str | None = None,
         payload: dict[str, Any] | None = None,
+        project_id: str | None = None,
     ) -> dict[str, Any]:
         """Update an existing robot's name and/or payload configuration in the active project."""
-        pid = _require_project_id()
-        rid = UUID(robot_id)
-        robot_registry = get_robot_catalog_registry()
-        async with get_async_db_session_ctx() as db:
-            service = RobotService(db, robot_registry)
-            existing = await service.get_robot_by_id(pid, rid)
-            if isinstance(existing, UnavailableRobot):
-                raise ValueError(f"Cannot update robot '{existing.name}' because its plugin is unavailable.")
-            current_data = existing.model_dump()
-            merged_payload = {**current_data.get("payload", {}), **(payload or {})}
-            updated_robot = RobotAdapter.validate_python(
-                {
-                    "id": rid,
-                    "name": name if name is not None else existing.name,
-                    "type": existing.type,
-                    "payload": merged_payload,
-                }
-            )
-            saved = await service.update_robot(pid, updated_robot)
+        try:
+            pid = _require_project_id(project_id)
+            rid = UUID(robot_id)
+            robot_registry = get_robot_catalog_registry()
+            async with get_async_db_session_ctx() as db:
+                service = RobotService(db, robot_registry)
+                existing = await service.get_robot_by_id(pid, rid)
+                if isinstance(existing, UnavailableRobot):
+                    raise ValueError(f"Cannot update robot '{existing.name}' because its plugin is unavailable.")
+                current_data = existing.model_dump()
+                merged_payload = {**current_data.get("payload", {}), **(payload or {})}
+                updated_robot = RobotAdapter.validate_python(
+                    {
+                        "id": rid,
+                        "name": name if name is not None else existing.name,
+                        "type": existing.type,
+                        "payload": merged_payload,
+                    }
+                )
+                saved = await service.update_robot(pid, updated_robot)
+        except Exception as exc:
+            return _tool_error(exc)
         _notify_invalidate(["robots"])
-        return saved.model_dump(mode="json")
+        return {
+            **saved.model_dump(mode="json"),
+            "project_id": str(pid),
+            "app_links": {
+                "open": f"/projects/{pid}/robots/{saved.id}",
+                "edit": f"/projects/{pid}/robots/{saved.id}/edit",
+            },
+        }
 
     @mcp.tool()
     async def update_camera(
@@ -598,60 +660,87 @@ def _register_update_tools(mcp: MCPServer, *, on_invalidate: InvalidateCallback 
         payload: dict[str, Any] | None = None,
         fingerprint: dict[str, Any] | None = None,
         hardware_name: str | None = None,
+        project_id: str | None = None,
     ) -> dict[str, Any]:
         """Update an existing camera's configuration, name, or fingerprint in the active project."""
-        pid = _require_project_id()
-        cid = UUID(camera_id)
-        robot_registry = get_robot_catalog_registry()
-        async with get_async_db_session_ctx() as db:
-            service = ProjectCameraService(db, robot_registry)
-            existing = await service.get_camera_by_id(pid, cid)
-            current_data = existing.model_dump()
-            merged_payload = {**current_data.get("payload", {}), **(payload or {})}
-            updated_camera = CameraAdapter.validate_python(
-                {
-                    "id": cid,
-                    "name": name if name is not None else existing.name,
-                    "driver": existing.driver,
-                    "fingerprint": fingerprint if fingerprint is not None else existing.fingerprint,
-                    "hardware_name": hardware_name if hardware_name is not None else existing.hardware_name,
-                    "payload": merged_payload,
-                }
-            )
-            saved = await service.update_camera(pid, updated_camera)
+        try:
+            pid = _require_project_id(project_id)
+            cid = UUID(camera_id)
+            robot_registry = get_robot_catalog_registry()
+            async with get_async_db_session_ctx() as db:
+                service = ProjectCameraService(db, robot_registry)
+                existing = await service.get_camera_by_id(pid, cid)
+                current_data = existing.model_dump()
+                merged_payload = {**current_data.get("payload", {}), **(payload or {})}
+                updated_camera = CameraAdapter.validate_python(
+                    {
+                        "id": cid,
+                        "name": name if name is not None else existing.name,
+                        "driver": existing.driver,
+                        "fingerprint": fingerprint if fingerprint is not None else existing.fingerprint,
+                        "hardware_name": hardware_name if hardware_name is not None else existing.hardware_name,
+                        "payload": merged_payload,
+                    }
+                )
+                saved = await service.update_camera(pid, updated_camera)
+        except Exception as exc:
+            return _tool_error(exc)
         _notify_invalidate(["cameras"])
-        return saved.model_dump(mode="json")
+        return {
+            **saved.model_dump(mode="json"),
+            "project_id": str(pid),
+            "app_links": {
+                "open": f"/projects/{pid}/cameras/{saved.id}",
+                "edit": f"/projects/{pid}/cameras/{saved.id}/edit",
+            },
+        }
 
+
+def _register_update_environment_tool(mcp: MCPServer, *, on_invalidate: InvalidateCallback | None) -> None:
     @mcp.tool()
     async def update_environment(
         environment_id: str,
         name: str | None = None,
         robots: list[dict[str, Any]] | None = None,
         cameras: list[dict[str, Any]] | None = None,
+        project_id: str | None = None,
     ) -> dict[str, Any]:
         """Update an existing environment's name, robots, or cameras in the active project."""
-        pid = _require_project_id()
-        eid = UUID(environment_id)
-        robot_registry = get_robot_catalog_registry()
-        async with get_async_db_session_ctx() as db:
-            service = EnvironmentService(db, robot_registry)
-            existing = await service.get_environment_by_id(pid, eid)
-            existing_robots = [
-                {"robot_id": str(r.robot.id), "tele_operator": r.tele_operator.model_dump(mode="json")}
-                for r in existing.robots
-            ]
-            existing_cameras = [{"camera_id": str(c.id)} for c in existing.cameras]
-            updated_env = Environment.model_validate(
-                {
-                    "id": eid,
-                    "name": name if name is not None else existing.name,
-                    "robots": robots if robots is not None else existing_robots,
-                    "cameras": cameras if cameras is not None else existing_cameras,
-                }
-            )
-            saved = await service.update_environment(pid, updated_env)
-        _notify_invalidate(["environments"])
-        return saved.model_dump(mode="json")
+        try:
+            pid = _require_project_id(project_id)
+            eid = UUID(environment_id)
+            robot_registry = get_robot_catalog_registry()
+            async with get_async_db_session_ctx() as db:
+                service = EnvironmentService(db, robot_registry)
+                existing = await service.get_environment_by_id(pid, eid)
+                existing_robots = [
+                    {"robot_id": str(r.robot.id), "tele_operator": r.tele_operator.model_dump(mode="json")}
+                    for r in existing.robots
+                ]
+                existing_cameras = [{"camera_id": str(c.id)} for c in existing.cameras]
+                updated_env = Environment.model_validate(
+                    {
+                        "id": eid,
+                        "name": name if name is not None else existing.name,
+                        "robots": robots if robots is not None else existing_robots,
+                        "cameras": cameras if cameras is not None else existing_cameras,
+                    }
+                )
+                saved = await service.update_environment(pid, updated_env)
+        except Exception as exc:
+            return _tool_error(exc, expected_schema=Environment.model_json_schema())
+        if on_invalidate is not None:
+            ctx = _current_ctx.get()
+            if ctx is not None:
+                on_invalidate(ctx.session_id, ["environments"])
+        return {
+            **saved.model_dump(mode="json"),
+            "project_id": str(pid),
+            "app_links": {
+                "open": f"/projects/{pid}/environments/{saved.id}",
+                "edit": f"/projects/{pid}/environments/{saved.id}/edit",
+            },
+        }
 
 
 def create_studio_mcp_server(
@@ -686,6 +775,7 @@ def create_studio_mcp_server(
     _register_usb_doctor_tool(mcp)
     _register_setup_tools(mcp, on_invalidate=on_invalidate)
     _register_update_tools(mcp, on_invalidate=on_invalidate)
+    _register_update_environment_tool(mcp, on_invalidate=on_invalidate)
     register_analysis_tools(
         mcp,
         require_ctx=_require_ctx,
