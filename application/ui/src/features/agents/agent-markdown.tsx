@@ -1,6 +1,7 @@
 import { ComponentPropsWithoutRef, ReactNode, useState } from 'react';
 
 import Markdown, { Components } from 'react-markdown';
+import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 
 import { AgentStudioCardBlock } from './agent-studio-card';
@@ -67,6 +68,9 @@ function extractText(children: ReactNode): string {
 
 const markdownComponents: Components = {
     a({ href, children, ...props }: ComponentPropsWithoutRef<'a'>) {
+        if (href && href.startsWith('/') && !href.startsWith('//')) {
+            return <Link to={href}>{children}</Link>;
+        }
         return (
             <a href={href} target='_blank' rel='noopener noreferrer' {...props}>
                 {children}

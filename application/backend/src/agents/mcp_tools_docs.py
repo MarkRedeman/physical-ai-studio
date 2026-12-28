@@ -14,7 +14,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from mcp.server.mcpserver import MCPServer
+
+    from agents.mcp_server import StudioMcpContext
 
 DOCS_BASE_URL = "https://github.com/open-edge-platform/physical-ai-studio/blob/main/application/docs"
 
@@ -358,8 +362,65 @@ def search_documentation(
     }
 
 
-def register_docs_tools(mcp: MCPServer) -> None:
-    """Register WIP documentation lookup tools on *mcp*."""
+def build_app_links(project_id: str | None = None) -> dict[str, Any]:
+    """Return in-app React Router paths mirroring `application/ui/src/paths.ts`."""
+    global_links = {
+        "projects": "/projects",
+        "settings": "/settings",
+        "training_targets": "/settings/training-targets",
+        "hotkeys": "/settings/hotkeys",
+        "plugins": "/plugins",
+    }
+    if not project_id:
+        return {
+            "global": global_links,
+            "project": None,
+            "note": (
+                "Render any returned path as a Markdown link such as [Settings](/settings). "
+                "Pass project_id (or open a project) to get project-specific routes."
+            ),
+        }
+
+    base = f"/projects/{project_id}"
+    return {
+        "global": global_links,
+        "project": {
+            "project_id": project_id,
+            "overview": base,
+            "robots": f"{base}/robots",
+            "new_robot": f"{base}/robots/new",
+            "so101_setup": f"{base}/robots/new/so101-setup",
+            "rebot_rs_setup": f"{base}/robots/new/rebot-rs-setup",
+            "stararm_setup": f"{base}/robots/new/stararm-setup",
+            "zero_calibration": f"{base}/robots/new/zero-calibration",
+            "robot_detail_template": f"{base}/robots/{{robot_id}}",
+            "robot_edit_template": f"{base}/robots/{{robot_id}}/edit",
+            "cameras": f"{base}/cameras",
+            "new_camera": f"{base}/cameras/new",
+            "camera_detail_template": f"{base}/cameras/{{camera_id}}",
+            "camera_edit_template": f"{base}/cameras/{{camera_id}}/edit",
+            "environments": f"{base}/environments",
+            "new_environment": f"{base}/environments/new",
+            "environment_detail_template": f"{base}/environments/{{environment_id}}",
+            "environment_edit_template": f"{base}/environments/{{environment_id}}/edit",
+            "datasets": f"{base}/datasets",
+            "dataset_detail_template": f"{base}/datasets/{{dataset_id}}",
+            "dataset_record_template": f"{base}/datasets/{{dataset_id}}/record",
+            "models": f"{base}/models",
+        },
+        "note": (
+            "Render any returned path as a Markdown link such as "
+            f"[Add a robot]({base}/robots/new) so the UI navigates in-app."
+        ),
+    }
+
+
+def register_docs_tools(
+    mcp: MCPServer,
+    *,
+    require_ctx: Callable[[], StudioMcpContext] | None = None,
+) -> None:
+    """Register WIP documentation lookup and in-app link tools on *mcp*."""
 
     @mcp.tool()
     async def find_documentation(
@@ -375,3 +436,17 @@ def register_docs_tools(mcp: MCPServer) -> None:
             limit: Maximum number of documentation links to return (1-20).
         """
         return search_documentation(query=query, section=section, limit=limit)
+
+    @mcp.tool()
+    async def get_app_links(project_id: str | None = None) -> dict[str, Any]:
+        """Return valid in-app Physical AI Studio UI routes so you can link users directly to pages and setup wizards.
+
+        Args:
+            project_id: Optional project UUID. Defaults to the active session's project if inside a project.
+        """
+        resolved_pid = project_id
+        if resolved_pid is None and require_ctx is not None:
+            ctx = require_ctx()
+            if ctx.project_id is not None:
+                resolved_pid = str(ctx.project_id)
+        return build_app_links(resolved_pid)

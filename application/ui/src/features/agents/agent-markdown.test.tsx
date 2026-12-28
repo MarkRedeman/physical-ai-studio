@@ -93,4 +93,18 @@ describe('AgentMarkdown', () => {
         expect(screen.getByText('SO-101')).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/projects/p-1/robots/r-1');
     });
+
+    it('renders relative in-app paths as React Router links without target=_blank', () => {
+        render(
+            <AgentMarkdown content='Go to [Add a robot](/projects/p-1/robots/new) or [Docs](https://example.com).' />
+        );
+
+        const internalLink = screen.getByRole('link', { name: 'Add a robot' });
+        expect(internalLink).toHaveAttribute('href', '/projects/p-1/robots/new');
+        expect(internalLink).not.toHaveAttribute('target');
+
+        const externalLink = screen.getByRole('link', { name: 'Docs' });
+        expect(externalLink).toHaveAttribute('target', '_blank');
+        expect(externalLink).toHaveAttribute('rel', 'noopener noreferrer');
+    });
 });

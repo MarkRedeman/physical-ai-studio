@@ -1,6 +1,4 @@
-import { Suspense } from 'react';
-
-import { Content, Grid, Heading, IllustratedMessage, Loading, minmax, View } from '@geti-ui/ui';
+import { Content, Grid, Heading, IllustratedMessage, minmax, View } from '@geti-ui/ui';
 import { isObject } from 'lodash-es';
 import { createBrowserRouter, Outlet, redirect } from 'react-router';
 
@@ -8,6 +6,7 @@ import { queryClient } from '../src/query-client/query-client';
 import { $api } from './api/client';
 import { ReactComponent as RobotIllustration } from './assets/illustrations/INTEL_08_NO-TESTS.svg';
 import { ErrorPage } from './components/error-page/error-page';
+import { AgentShellLayout } from './features/agents/agent-shell-layout';
 import { datasetsIndexLoader, recordLastUsedDatasetLoader } from './features/datasets/datasets-index-loader';
 import { paths } from './paths';
 import { AppLayout } from './routes/app/app.layout';
@@ -54,11 +53,7 @@ const EmptySelection = ({ heading, content }: { heading: string; content: string
 export const router = createBrowserRouter([
     {
         path: paths.root.pattern,
-        element: (
-            <Suspense fallback={<Loading mode='fullscreen' />}>
-                <Outlet />
-            </Suspense>
-        ),
+        element: <AgentShellLayout />,
         errorElement: <ErrorPage />,
         children: [
             {

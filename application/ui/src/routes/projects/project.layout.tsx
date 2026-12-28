@@ -1,19 +1,15 @@
 import { Suspense } from 'react';
 
 import { Button, Flex, Grid, Item, Loading, TabList, Tabs, View } from '@geti-ui/ui';
-import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
 import { Outlet, useLocation } from 'react-router';
 
 import { AppFooter } from '../../components/app-footer/app-footer';
 import { AppLogo } from '../../components/app-logo/app-logo';
-import { AgentDrawer } from '../../features/agents/agent-drawer';
 import { useAgentDrawer } from '../../features/agents/agent-drawer-context';
 import { ProjectMenu } from '../../features/projects/menu/project-menu.component';
 import { useProject, useProjectId } from '../../features/projects/use-project';
 import { paths } from '../../paths';
 import { getMainPageInProjectUrl } from './project-navigation';
-
-import classes from './project.layout.module.css';
 
 const Header = ({
     project_id,
@@ -66,11 +62,7 @@ const Header = ({
 export const ProjectLayout = () => {
     const { project_id } = useProjectId();
     const { pathname } = useLocation();
-    const { isOpen: isAgentOpen, toggle: toggleAgent, close: closeAgent } = useAgentDrawer();
-    const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-        id: 'project-agent-drawer',
-        storage: localStorage,
-    });
+    const { isOpen: isAgentOpen, toggle: toggleAgent } = useAgentDrawer();
 
     // We want to check if the project exists before rendering the layout. If it doesn't, error boundary will catch it.
     useProject();
@@ -99,34 +91,9 @@ export const ProjectLayout = () => {
                     height='100%'
                     backgroundColor={'gray-75'}
                 >
-                    {isAgentOpen ? (
-                        <Group
-                            orientation='horizontal'
-                            defaultLayout={defaultLayout}
-                            onLayoutChanged={onLayoutChanged}
-                            className={classes.panelGroup}
-                        >
-                            <Panel id='project-main' minSize='30%' className={classes.mainPanel}>
-                                <Suspense fallback={<Loading mode='overlay' />}>
-                                    <Outlet />
-                                </Suspense>
-                            </Panel>
-                            <Separator className={classes.separator} />
-                            <Panel
-                                id='agent-panel'
-                                defaultSize='32%'
-                                minSize='300px'
-                                maxSize='70%'
-                                className={classes.agentPanel}
-                            >
-                                <AgentDrawer projectId={project_id} onClose={closeAgent} />
-                            </Panel>
-                        </Group>
-                    ) : (
-                        <Suspense fallback={<Loading mode='overlay' />}>
-                            <Outlet />
-                        </Suspense>
-                    )}
+                    <Suspense fallback={<Loading mode='overlay' />}>
+                        <Outlet />
+                    </Suspense>
                 </View>
                 <AppFooter />
             </Grid>

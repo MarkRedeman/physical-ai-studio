@@ -586,7 +586,7 @@ def create_studio_mcp_server(
         runtime_session_registry=runtime_session_registry,
         simulation_manager=simulation_manager,
     )
-    register_docs_tools(mcp)
+    register_docs_tools(mcp, require_ctx=_require_ctx)
     return mcp
 
 

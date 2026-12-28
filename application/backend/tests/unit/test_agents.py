@@ -404,6 +404,7 @@ async def test_studio_mcp_server_auth_and_tools(tmp_path: Path) -> None:
             "get_training_metrics",
             "list_project_jobs",
             "find_documentation",
+            "get_app_links",
         }.issubset(tool_names)
 
         logs_resp = await client.post(
@@ -719,6 +720,16 @@ def test_find_documentation_search() -> None:
 
     dev_res = search_documentation(section="development")
     assert all(m["section"] == "development" for m in dev_res["matches"])
+
+    from agents.mcp_tools_docs import build_app_links
+
+    global_links = build_app_links(None)
+    assert global_links["global"]["projects"] == "/projects"
+    assert global_links["project"] is None
+
+    proj_links = build_app_links("proj-123")
+    assert proj_links["project"]["new_robot"] == "/projects/proj-123/robots/new"
+    assert proj_links["project"]["so101_setup"] == "/projects/proj-123/robots/new/so101-setup"
 
 
 def test_context_specific_system_prompts() -> None:
